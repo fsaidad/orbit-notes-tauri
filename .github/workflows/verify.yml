@@ -1,0 +1,55 @@
+name: Verify application
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Frontend and native Windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - name: Install dependencies
+        run: npm ci
+      - name: Core race-condition tests
+        run: npm test
+      - name: Strict TypeScript and production frontend
+        run: npm run build
+      - name: Format Rust sources
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml
+      - name: Rust storage tests
+        run: npm run test:rust
+      - name: Rust lint
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+      - name: Build native executable
+        run: npm run tauri build -- --debug --no-bundle
+      - name: Preserve native executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orbit-Notes-Windows-debug
+          path: src-tauri/target/debug/orbit-notes.exe
+      - name: Preserve toolchain-generated lockfile and formatted sources
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rust-validation-sources
+          path: |
+            src-tauri/Cargo.lock
+            src-tauri/src/*.rs
