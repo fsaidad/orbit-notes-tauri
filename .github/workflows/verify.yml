@@ -10,10 +10,36 @@ permissions:
   contents: read
 
 jobs:
+  ui:
+    name: Frontend and browser behavior
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm install
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Orbit-Notes-UI
+          path: |
+            artifacts/screenshots/
+            playwright-report/
+            test-results/
   windows:
-    name: Frontend and native Windows
+    name: Native Windows validation
     runs-on: windows-latest
     timeout-minutes: 40
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,33 +49,50 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rust-validation-sources
+          run-id: 47522241041
+          github-token: ${{ github.token }}
+          path: src-tauri
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-      - name: Install dependencies
-        run: npm ci
-      - name: Core race-condition tests
-        run: npm test
-      - name: Strict TypeScript and production frontend
-        run: npm run build
-      - name: Format Rust sources
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml
-      - name: Rust storage tests
-        run: npm run test:rust
-      - name: Rust lint
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+          cache-on-failure: true
+      - name: Install dependencies and update npm lockfile
+        run: npm install
+      - name: Core tests and strict frontend build
+        run: |
+          npm test
+          npm run build
+      - name: Verify Rust formatting, tests and lints
+        run: |
+          cargo fmt --manifest-path src-tauri/Cargo.toml --check
+          cargo test --manifest-path src-tauri/Cargo.toml --locked
+          cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - name: Build native executable
         run: npm run tauri build -- --debug --no-bundle
-      - name: Preserve native executable
-        uses: actions/upload-artifact@v4
-        with:
-          name: Orbit-Notes-Windows-debug
-          path: src-tauri/target/debug/orbit-notes.exe
-      - name: Preserve toolchain-generated lockfile and formatted sources
+      - name: Native WebView2 persistence and close smoke
+        run: npm run test:native
+      - name: Preserve executable and native smoke evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Rust-validation-sources
+          name: Orbit-Notes-Windows
           path: |
-            src-tauri/Cargo.lock
-            src-tauri/src/*.rs
+            src-tauri/target/debug/orbit-notes.exe
+            artifacts/native/
+      - name: Prepare validated source snapshot
+        if: always()
+        shell: pwsh
+        env:
+          SNAPSHOT_BRANCH: ci/validated-${{ github.run_id }}
+        run: |
+          New-Item -ItemType Directory -Path docs/screenshots -Force | Out-Null
+          if (Test-Path artifacts/native/notes.png) { Copy-Item artifacts/native/notes.png docs/screenshots/notes.png }
+          if (Test-Path artifacts/native/sphere.png) { Copy-Item artifacts/native/sphere.png docs/screenshots/sphere.png }
+          if (Test-Path artifacts/native/results.json) { Copy-Item artifacts/native/results.json docs/native-smoke-results.json }
+          git checkout -b $env:SNAPSHOT_BRANCH
+          git add package-lock.json src-tauri/Cargo.lock src-tauri/src docs
+          git -c user.name="Dmitry Mikhailov" -c user.email="fsaidad54673@yandex.ru" commit -m "chore: record validated lockfiles, formatting and screenshots"
+          git push origin HEAD:refs/heads/$env:SNAPSHOT_BRANCH

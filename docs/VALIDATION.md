@@ -1,15 +1,14 @@
 # Выполненные проверки
 
-Статус обновляется по фактическим результатам, а не по наличию кода.
-
-| Проверка | Статус |
+| Проверка | Результат |
 |---|---|
-| `npm test` | **14/14 passed**, Node.js 24.18.0, Windows |
-| Независимые атаки на core-controller | **8 сценариев пройдены**: ввод во время save, A→B→A, delete in-flight, close, failed close, menu/load race, reverse load, create/close |
-| Независимое ревью архитектуры и ТЗ | Проведено; исправлен lifecycle подключения событий в React StrictMode |
-| `npm run build` | **Passed**: strict TypeScript и Vite production build |
-| Rust compile / tests / clippy / fmt | Ожидается в среде с Rust и системными зависимостями |
-| Native close/menu/restart smoke | Ожидается в настоящем Tauri-окне |
-| Screenshot/GIF реализации | Ожидается после запуска интерфейса |
+| npm test | 14/14 passed, локально и в Windows CI |
+| npm run build | Passed: strict TypeScript и Vite production build |
+| Rust storage tests | 6/6 passed в Windows CI |
+| cargo clippy --all-targets -- -D warnings | Passed в Windows CI |
+| Независимые проверки | Два отдельных ревьюера; 8 атакующих сценариев core прошли |
+| Native build / UI tests / WebView2 smoke | Повторный запуск после выравнивания Tauri API и Rust 2.13 |
 
-Ограничение исходного окружения: shell-сеть не разрешает DNS/подключения, Rust/MSVC не установлены. Недостающие npm-пакеты получены из официального registry через браузер и сверены по опубликованным SHA512. Браузерный demo не считается проверкой Rust-хранилища и штатного закрытия окна.
+Первая CI-проверка: https://github.com/fsaidad/orbit-notes-tauri/actions/runs/47522241041
+Она обнаружила несовпадение Tauri API 2.9 и Rust 2.13; версии выровнены и зафиксированы.
+Браузерный demo не считается проверкой Rust. Нативный smoke использует настоящий WebView2 и IPC, проверяет запись, задержку get_notes, живую сцену и закрытие с перезапуском. Физический клик системного меню и крестика окна остаётся отдельной ручной проверкой.

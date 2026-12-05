@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { chromium, expect } from '@playwright/test';
+
+if (process.platform !== 'win32') throw new Error('This smoke test targets the Windows WebView2 build.');
+const executable = resolve('src-tauri/target/debug/orbit-notes.exe');
+await mkdir('artifacts/native', { recursive: true });
+const results = [];
+let application;
+let browser;
+let page;
+let exit;
+let port = 9224;
+
+async function launch() {
+  port += 1;
+  application = spawn(executable, [], {
+    windowsHide: true,
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  application.stdout.on('data', (data) => process.stdout.write(data));
+  application.stderr.on('data', (data) => process.stderr.write(data));
+  exit = once(application, 'exit');
+  exit.catch(() => undefined);
+  const deadline = Date.now() + 45000;
+  let endpoint;
+  while (Date.now() < deadline) {
+    if (application.exitCode !== null) throw new Error('Native app exited early: ' + application.exitCode);
+    try {
+      const response = await fetch('http://127.0.0.1:' + port + '/json/version');
+      if (response.ok) { endpoint = 'http://127.0.0.1:' + port; break; }
+    } catch { /* Wait for WebView2 initialization. */ }
+    await pause(250);
+  }
+  assert.ok(endpoint, 'WebView2 CDP endpoint must initialize');
+  browser = await chromium.connectOverCDP(endpoint);
+  const context = browser.contexts()[0];
+  assert.ok(context, 'WebView2 context must exist');
+  page = context.pages()[0] ?? await context.waitForEvent('page');
+  page.setDefaultTimeout(15000);
+  await expect(page.getByRole('button', { name: 'Новая заметка', exact: true })).toBeEnabled();
+  await expect(page.getByText('Загружаем заметки…', { exact: true })).toHaveCount(0);
+}
+
+async function invoke(command, args = {}) {
+  return page.evaluate(({ command, args }) => {
+    if (!window.__TAURI_INTERNALS__) throw new Error('Expected the actual Tauri WebView, not demo mode.');
+    return window.__TAURI_INTERNALS__.invoke(command, args);
+  }, { command, args });
+}
+async function emit(event, payload) {
+  return invoke('plugin:event|emit', { event, payload });
+}
+async function finish() {
+  const closed = exit;
+  await emit('app:close-requested', null).catch((error) => {
+    if (!/closed|destroyed|disconnected/i.test(String(error))) throw error;
+  });
+  let timeout;
+  try {
+    const [code] = await Promise.race([
+      closed,
+      new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('Native close handshake timed out')), 20000); }),
+    ]);
+    assert.equal(code, 0, 'Native process must exit successfully after flush');
+  } finally { clearTimeout(timeout); }
+  await browser.close().catch(() => undefined);
+  browser = undefined;
+  application = undefined;
+}
+
+try {
+  await launch();
+  const seeds = [
+    ['Полезные ссылки', 'Tauri • React • Jotai • Babylon.js'],
+    ['Встреча с командой', 'Обсудить прототип и собрать обратную связь.'],
+    ['План на неделю', 'Выбрать главное.\nОставить время для идей.\nДовести начатое до конца.'],
+    ['Идеи для проекта', 'Хочу сделать уютное и спокойное рабочее пространство для заметок.\n\nГлавное — чтобы можно было быстро записывать мысли: открыть приложение, создать заметку и сразу начать писать, без лишних шагов.\n\nИ ещё важно внимание к деталям: аккуратная типографика, приятные отступы, понятные элементы и общее ощущение лёгкости и порядка.'],
+  ];
+  let selected;
+  for (const [title, body] of seeds) {
+    const created = await invoke('create_note');
+    const saved = await invoke('update_note', { noteId: created.id, title, body });
+    await emit('notes:created', saved);
+    selected = saved;
+  }
+  assert.ok(selected);
+  await page.getByRole('button', { name: /Идеи для проекта/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Заголовок', exact: true })).toHaveValue('Идеи для проекта');
+  await page.screenshot({ path: 'artifacts/native/notes.png', fullPage: true });
+  results.push('Real Rust create/update and event synchronization passed');
+
+  await page.getByRole('button', { name: '3D-сфера', exact: true }).click();
+  await expect(page.locator('canvas')).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const before = await page.screenshot();
+  const started = Date.now();
+  const persisted = await invoke('get_notes');
+  assert.ok(Date.now() - started >= 1900, 'get_notes must have its 2-second delay');
+  assert.ok(persisted.some((note) => note.id === selected.id));
+  const after = await page.screenshot({ path: 'artifacts/native/sphere.png', fullPage: true });
+  assert.notDeepEqual(before, after, 'Sphere must continue rendering during delayed get_notes');
+  results.push('2-second native get_notes with a live rotating Babylon scene passed');
+
+  await page.getByRole('button', { name: 'Заметки', exact: true }).click();
+  const finalBody = 'Нативная проверка: последний символ сохраняется сразу после ввода 🪐';
+  await page.getByRole('textbox', { name: 'Текст заметки', exact: true }).fill(finalBody);
+  // No wait for debounce: exercise real event -> frontend flush -> Rust exit.
+  await finish();
+  await launch();
+  const reopened = await invoke('get_notes');
+  assert.equal(reopened.find((note) => note.id === selected.id)?.body, finalBody);
+  results.push('Immediate close handshake and disk persistence after native restart passed');
+  await finish();
+  await writeFile('artifacts/native/results.json', JSON.stringify({ passed: results }, null, 2));
+  console.log(results.join('\n'));
+} catch (error) {
+  if (page && !page.isClosed()) await page.screenshot({ path: 'artifacts/native/failure.png', fullPage: true }).catch(() => undefined);
+  throw error;
+} finally {
+  if (application && application.exitCode === null) application.kill();
+  if (browser) await browser.close().catch(() => undefined);
+}

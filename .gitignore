@@ -6,3 +6,6 @@ src-tauri/gen/
 .DS_Store
 .env.local
 coverage/
+playwright-report/
+test-results/
+artifacts/
