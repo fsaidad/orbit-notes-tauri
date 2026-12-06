@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
 import { once } from 'node:events';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -21,8 +22,10 @@ let port = 9224;
 async function launch() {
   port += 1;
   application = spawn(executable, [], {
-    windowsHide: true,
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port + ' --remote-debugging-address=127.0.0.1 --disable-gpu' },
+    // This is the GUI under test; its first ShowWindow must remain visible.
+    // Only the background PowerShell helper below is hidden.
+    windowsHide: false,
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port + ' --remote-debugging-address=127.0.0.1 --use-angle=swiftshader --enable-unsafe-swiftshader' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   application.stdout.on('data', (data) => process.stdout.write(data));
@@ -38,10 +41,13 @@ async function launch() {
   ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   closeHelperExit = once(closeHelper, 'exit');
   closeHelperExit.catch(() => undefined);
+  closeHelper.stderr.on('data', (data) => process.stderr.write(data));
   await new Promise((resolveReady, rejectReady) => {
+    let response = '';
     const timeout = setTimeout(() => rejectReady(new Error('Close helper did not initialize')), 10000);
     closeHelper.stdout.on('data', (data) => {
-      if (String(data).includes('ready')) { clearTimeout(timeout); resolveReady(); }
+      response += String(data);
+      if (response.includes('ready')) { clearTimeout(timeout); resolveReady(); }
     });
     closeHelper.once('error', (error) => { clearTimeout(timeout); rejectReady(error); });
   });
@@ -54,6 +60,12 @@ async function launch() {
       if (response.ok) { endpoint = 'http://127.0.0.1:' + port; break; }
     } catch { /* Wait for WebView2 initialization. */ }
     await pause(250);
+  }
+  if (!endpoint) {
+    const diagnostics = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '$taskProcess = Get-Process -Id ' + applicationPid + ' -ErrorAction SilentlyContinue; $taskProcess | Select-Object Id,ProcessName,MainWindowTitle,MainWindowHandle,Responding | ConvertTo-Json -Compress; Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ' + applicationPid + ' -or $_.Name -eq "msedgewebview2.exe" } | Select-Object ProcessId,ParentProcessId,Name,@{Name="DebugFlags";Expression={([regex]::Matches($_.CommandLine,"--remote-debugging-[^ ]+") | ForEach-Object Value) -join " "}} | ConvertTo-Json -Compress; Get-NetTCPConnection -LocalPort ' + port + ' -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,State,OwningProcess | ConvertTo-Json -Compress',
+    ], { windowsHide: true }).catch((error) => ({ stdout: String(error), stderr: '' }));
+    console.error('Native startup diagnostics:', diagnostics.stdout, diagnostics.stderr);
   }
   assert.ok(endpoint, 'WebView2 CDP endpoint must initialize');
   browser = await chromium.connectOverCDP(endpoint);
