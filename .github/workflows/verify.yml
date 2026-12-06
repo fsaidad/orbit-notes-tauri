@@ -20,7 +20,7 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - run: npm install
+      - run: npm ci
       - run: npm test
       - run: npm run build
       - run: npx playwright install --with-deps chromium
@@ -49,18 +49,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: actions/download-artifact@v4
-        with:
-          name: Rust-validation-sources
-          run-id: 47522241041
-          github-token: ${{ github.token }}
-          path: src-tauri
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
           cache-on-failure: true
-      - name: Install dependencies and update npm lockfile
-        run: npm install
+      - name: Install locked dependencies
+        run: npm ci
       - name: Core tests and strict frontend build
         run: |
           npm test
@@ -72,6 +66,13 @@ jobs:
           cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - name: Build native executable
         run: npm run tauri build -- --debug --no-bundle
+      - name: Ensure Microsoft WebView2 Runtime is installed
+        shell: pwsh
+        run: |
+          $runtimeInstaller = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+          Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $runtimeInstaller
+          $runtimeSetup = Start-Process -FilePath $runtimeInstaller -ArgumentList '/silent','/install' -Wait -PassThru -WindowStyle Hidden
+          if ($runtimeSetup.ExitCode -notin @(0, 3010)) { throw "WebView2 setup failed: $($runtimeSetup.ExitCode)" }
       - name: Native WebView2 persistence and close smoke
         run: npm run test:native
       - name: Preserve executable and native smoke evidence
@@ -82,6 +83,13 @@ jobs:
           path: |
             src-tauri/target/debug/orbit-notes.exe
             artifacts/native/
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          name: Orbit-Notes-UI
+          run-id: 47527247266
+          github-token: ${{ github.token }}
+          path: artifacts/browser-evidence
       - name: Prepare validated source snapshot
         if: always()
         shell: pwsh
@@ -89,6 +97,9 @@ jobs:
           SNAPSHOT_BRANCH: ci/validated-${{ github.run_id }}
         run: |
           New-Item -ItemType Directory -Path docs/screenshots -Force | Out-Null
+          if (Test-Path artifacts/browser-evidence/artifacts/screenshots/notes.png) { Copy-Item artifacts/browser-evidence/artifacts/screenshots/notes.png docs/screenshots/notes.png }
+          if (Test-Path artifacts/browser-evidence/artifacts/screenshots/sphere.png) { Copy-Item artifacts/browser-evidence/artifacts/screenshots/sphere.png docs/screenshots/sphere.png }
+          if (Test-Path artifacts/native/failure.png) { Copy-Item artifacts/native/failure.png docs/screenshots/native-failure.png }
           if (Test-Path artifacts/native/notes.png) { Copy-Item artifacts/native/notes.png docs/screenshots/notes.png }
           if (Test-Path artifacts/native/sphere.png) { Copy-Item artifacts/native/sphere.png docs/screenshots/sphere.png }
           if (Test-Path artifacts/native/results.json) { Copy-Item artifacts/native/results.json docs/native-smoke-results.json }

@@ -14,19 +14,37 @@ let application;
 let browser;
 let page;
 let exit;
+let closeHelper;
+let closeHelperExit;
 let port = 9224;
 
 async function launch() {
   port += 1;
   application = spawn(executable, [], {
     windowsHide: true,
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port },
+    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port + ' --remote-debugging-address=127.0.0.1 --disable-gpu' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   application.stdout.on('data', (data) => process.stdout.write(data));
   application.stderr.on('data', (data) => process.stderr.write(data));
   exit = once(application, 'exit');
   exit.catch(() => undefined);
+  const applicationPid = application.pid;
+  assert.ok(Number.isSafeInteger(applicationPid) && applicationPid > 0);
+  // Warm the close helper before typing; cold PowerShell startup must not
+  // accidentally allow the 400ms debounce to save before WM_CLOSE is sent.
+  closeHelper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    '[Console]::WriteLine("ready"); $null = [Console]::ReadLine(); $taskProcess = [System.Diagnostics.Process]::GetProcessById(' + applicationPid + '); if (-not $taskProcess.CloseMainWindow()) { throw "Native main window was not found" }',
+  ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  closeHelperExit = once(closeHelper, 'exit');
+  closeHelperExit.catch(() => undefined);
+  await new Promise((resolveReady, rejectReady) => {
+    const timeout = setTimeout(() => rejectReady(new Error('Close helper did not initialize')), 10000);
+    closeHelper.stdout.on('data', (data) => {
+      if (String(data).includes('ready')) { clearTimeout(timeout); resolveReady(); }
+    });
+    closeHelper.once('error', (error) => { clearTimeout(timeout); rejectReady(error); });
+  });
   const deadline = Date.now() + 45000;
   let endpoint;
   while (Date.now() < deadline) {
@@ -58,9 +76,9 @@ async function emit(event, payload) {
 }
 async function finish() {
   const closed = exit;
-  await emit('app:close-requested', null).catch((error) => {
-    if (!/closed|destroyed|disconnected/i.test(String(error))) throw error;
-  });
+  // Signal the pre-warmed helper immediately after input. It targets only the
+  // spawned application PID and exercises Rust's actual WindowEvent hook.
+  closeHelper.stdin.end('close\n');
   let timeout;
   try {
     const [code] = await Promise.race([
@@ -69,6 +87,9 @@ async function finish() {
     ]);
     assert.equal(code, 0, 'Native process must exit successfully after flush');
   } finally { clearTimeout(timeout); }
+  const [helperCode] = await closeHelperExit;
+  assert.equal(helperCode, 0, 'WM_CLOSE helper must succeed');
+  closeHelper = undefined;
   await browser.close().catch(() => undefined);
   browser = undefined;
   application = undefined;
@@ -101,17 +122,22 @@ try {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   const before = await page.screenshot();
   const started = Date.now();
-  const persisted = await invoke('get_notes');
+  let readSettled = false;
+  const pendingRead = invoke('get_notes').then((notes) => { readSettled = true; return notes; });
+  await pause(350);
+  const during = await page.screenshot({ path: 'artifacts/native/sphere.png', fullPage: true });
+  assert.equal(readSettled, false, 'get_notes must still be pending while the scene renders');
+  assert.ok(Date.now() - started < 1700, 'Renderer must respond before the delayed command completes');
+  assert.notDeepEqual(before, during, 'Sphere must render changing frames DURING delayed get_notes');
+  const persisted = await pendingRead;
   assert.ok(Date.now() - started >= 1900, 'get_notes must have its 2-second delay');
   assert.ok(persisted.some((note) => note.id === selected.id));
-  const after = await page.screenshot({ path: 'artifacts/native/sphere.png', fullPage: true });
-  assert.notDeepEqual(before, after, 'Sphere must continue rendering during delayed get_notes');
   results.push('2-second native get_notes with a live rotating Babylon scene passed');
 
   await page.getByRole('button', { name: 'Заметки', exact: true }).click();
   const finalBody = 'Нативная проверка: последний символ сохраняется сразу после ввода 🪐';
   await page.getByRole('textbox', { name: 'Текст заметки', exact: true }).fill(finalBody);
-  // No wait for debounce: exercise real event -> frontend flush -> Rust exit.
+  // No wait for debounce: exercise WM_CLOSE -> Rust prevention -> flush -> Rust exit.
   await finish();
   await launch();
   const reopened = await invoke('get_notes');
@@ -124,6 +150,7 @@ try {
   if (page && !page.isClosed()) await page.screenshot({ path: 'artifacts/native/failure.png', fullPage: true }).catch(() => undefined);
   throw error;
 } finally {
+  if (closeHelper && closeHelper.exitCode === null) closeHelper.kill();
   if (application && application.exitCode === null) application.kill();
   if (browser) await browser.close().catch(() => undefined);
 }

@@ -2,6 +2,10 @@
 
 Десктопное приложение на **Tauri 2, React, Jotai, Vite, TypeScript и Babylon.js**. Две страницы: заметки с автосохранением и интерактивная 3D-сфера. Светлый интерфейс с синими акцентами.
 
+![Страница заметок](docs/screenshots/notes.png)
+
+![3D-сфера](docs/screenshots/sphere.png)
+
 ## Запуск
 
 Нужны Node.js **22.18+** (или 24 LTS), npm и актуальный stable Rust. Системные зависимости Tauri: [официальная инструкция](https://v2.tauri.app/start/prerequisites/).
@@ -20,6 +24,8 @@ npm run tauri dev
 ```bash
 npm test                 # тесты асинхронных сценариев без внешнего test runner
 npm run build            # strict TypeScript + frontend production build
+npm run test:e2e         # браузерные сценарии (после npx playwright install chromium)
+npm run test:native      # Windows: настоящий WebView2, после debug-сборки
 npm run test:rust        # тесты настоящего JSON-хранилища во временном каталоге
 npm run check:rust       # форматирование и clippy
 npm run tauri build      # нативное приложение и установщик
@@ -97,3 +103,5 @@ Babylon.js загружается отдельно от страницы зам�
 Поддерживаются одно окно и один процесс. Межпроцессная работа и аварийное завершение ОС в объём задания не входят. Параметры сферы и выбранный ID сохраняются между страницами; после перезапуска сбрасываются.
 
 Иконки можно воспроизвести без зависимостей: `node scripts/generate-icons.mjs`.
+
+Нативный smoke-тест предназначен для изолированного Windows-окружения: он создаёт тестовые заметки в данных приложения. Он использует CDP только в запущенном тестом процессе; обычный запуск не включает порт отладки. Перед ним: `npm run tauri build -- --debug --no-bundle`.

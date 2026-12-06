@@ -4,10 +4,16 @@ mod repository;
 use model::{AppError, Note};
 use repository::NotesRepository;
 use std::{
-    sync::{atomic::{AtomicBool, Ordering}, Arc},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
-use tauri::{menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder}, Emitter, Manager, RunEvent, State};
+use tauri::{
+    menu::{MenuBuilder, MenuItemBuilder, PredefinedMenuItem, SubmenuBuilder},
+    Emitter, Manager, RunEvent, State,
+};
 
 #[derive(Default)]
 struct Lifecycle {
@@ -15,8 +21,11 @@ struct Lifecycle {
     exit_allowed: AtomicBool,
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, AppError> + Send + 'static) -> Result<T, AppError> {
-    tauri::async_runtime::spawn_blocking(work).await
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
         .map_err(|error| AppError::new("task", format!("Не удалось выполнить операцию: {error}")))?
 }
 
@@ -35,13 +44,21 @@ async fn create_note(repository: State<'_, NotesRepository>) -> Result<Note, App
 }
 
 #[tauri::command]
-async fn update_note(note_id: String, title: String, body: String, repository: State<'_, NotesRepository>) -> Result<Note, AppError> {
+async fn update_note(
+    note_id: String,
+    title: String,
+    body: String,
+    repository: State<'_, NotesRepository>,
+) -> Result<Note, AppError> {
     let repository = repository.inner().clone();
     blocking(move || repository.update(note_id, title, body)).await
 }
 
 #[tauri::command]
-async fn delete_note(note_id: String, repository: State<'_, NotesRepository>) -> Result<(), AppError> {
+async fn delete_note(
+    note_id: String,
+    repository: State<'_, NotesRepository>,
+) -> Result<(), AppError> {
     let repository = repository.inner().clone();
     blocking(move || repository.delete(note_id)).await
 }
@@ -53,7 +70,11 @@ fn frontend_ready(lifecycle: State<'_, Arc<Lifecycle>>) -> Result<(), AppError> 
 }
 
 #[tauri::command]
-async fn complete_close(app: tauri::AppHandle, repository: State<'_, NotesRepository>, lifecycle: State<'_, Arc<Lifecycle>>) -> Result<(), AppError> {
+async fn complete_close(
+    app: tauri::AppHandle,
+    repository: State<'_, NotesRepository>,
+    lifecycle: State<'_, Arc<Lifecycle>>,
+) -> Result<(), AppError> {
     let repository = repository.inner().clone();
     blocking(move || repository.prepare_exit()).await?;
     lifecycle.exit_allowed.store(true, Ordering::SeqCst);
@@ -70,7 +91,10 @@ fn report_error(app: &tauri::AppHandle, error: AppError) {
 
 fn request_close(app: &tauri::AppHandle) {
     if let Err(error) = app.emit("app:close-requested", ()) {
-        report_error(app, AppError::io("Не удалось запросить сохранение перед закрытием", error));
+        report_error(
+            app,
+            AppError::io("Не удалось запросить сохранение перед закрытием", error),
+        );
     }
 }
 
@@ -135,7 +159,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         .build(tauri::generate_context!())?;
     app.run(move |app, event| {
         if let RunEvent::ExitRequested { api, .. } = event {
-            if lifecycle.ready.load(Ordering::SeqCst) && !lifecycle.exit_allowed.load(Ordering::SeqCst) {
+            if lifecycle.ready.load(Ordering::SeqCst)
+                && !lifecycle.exit_allowed.load(Ordering::SeqCst)
+            {
                 api.prevent_exit();
                 request_close(app);
             }

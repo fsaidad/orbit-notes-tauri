@@ -20,7 +20,10 @@ pub struct NotesRepository {
 
 impl NotesRepository {
     pub fn new(directory: PathBuf) -> Self {
-        Self { path: directory.join("notes.json"), transaction: Arc::new(Mutex::new(false)) }
+        Self {
+            path: directory.join("notes.json"),
+            transaction: Arc::new(Mutex::new(false)),
+        }
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, bool>, AppError> {
@@ -40,28 +43,48 @@ impl NotesRepository {
             Err(error) => return Err(AppError::io("Не удалось прочитать notes.json", error)),
         };
         let notes: Vec<Note> = serde_json::from_slice(&bytes).map_err(|error| {
-            AppError::new("invalid_json", format!("Файл notes.json повреждён. Исходный файл сохранён: {error}"))
+            AppError::new(
+                "invalid_json",
+                format!("Файл notes.json повреждён. Исходный файл сохранён: {error}"),
+            )
         })?;
         let mut ids = HashSet::new();
         for note in &notes {
-            if note.id.is_empty() || !ids.insert(note.id.as_str()) || chrono::DateTime::parse_from_rfc3339(&note.updated_at).is_err() {
-                return Err(AppError::new("invalid_data", "В notes.json обнаружены некорректные данные. Исходный файл сохранён."));
+            if note.id.is_empty()
+                || !ids.insert(note.id.as_str())
+                || chrono::DateTime::parse_from_rfc3339(&note.updated_at).is_err()
+            {
+                return Err(AppError::new(
+                    "invalid_data",
+                    "В notes.json обнаружены некорректные данные. Исходный файл сохранён.",
+                ));
             }
         }
         Ok(notes)
     }
 
     fn write_unlocked(&self, notes: &[Note]) -> Result<(), AppError> {
-        let parent = self.path.parent().ok_or_else(|| AppError::new("path", "Некорректный путь к хранилищу."))?;
-        fs::create_dir_all(parent).map_err(|error| AppError::io("Не удалось создать каталог данных", error))?;
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| AppError::new("path", "Некорректный путь к хранилищу."))?;
+        fs::create_dir_all(parent)
+            .map_err(|error| AppError::io("Не удалось создать каталог данных", error))?;
         let mut temporary = NamedTempFile::new_in(parent)
             .map_err(|error| AppError::io("Не удалось создать временный файл", error))?;
         serde_json::to_writer_pretty(temporary.as_file_mut(), notes)
             .map_err(|error| AppError::io("Не удалось подготовить данные заметок", error))?;
-        temporary.write_all(b"\n").map_err(|error| AppError::io("Не удалось записать заметки", error))?;
-        temporary.as_file().sync_all().map_err(|error| AppError::io("Не удалось завершить запись заметок", error))?;
+        temporary
+            .write_all(b"\n")
+            .map_err(|error| AppError::io("Не удалось записать заметки", error))?;
+        temporary
+            .as_file()
+            .sync_all()
+            .map_err(|error| AppError::io("Не удалось завершить запись заметок", error))?;
         // tempfile::persist atomically overwrites an existing destination, including on Windows.
-        temporary.persist(&self.path).map_err(|error| AppError::io("Не удалось заменить notes.json", error.error))?;
+        temporary
+            .persist(&self.path)
+            .map_err(|error| AppError::io("Не удалось заменить notes.json", error.error))?;
         Ok(())
     }
 
@@ -74,7 +97,9 @@ impl NotesRepository {
         let _guard = self.lock()?;
         let mut notes = self.read_unlocked()?;
         let note = Note {
-            id: Uuid::new_v4().to_string(), title: String::new(), body: String::new(),
+            id: Uuid::new_v4().to_string(),
+            title: String::new(),
+            body: String::new(),
             updated_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
         };
         notes.insert(0, note.clone());
@@ -85,8 +110,15 @@ impl NotesRepository {
     pub fn update(&self, note_id: String, title: String, body: String) -> Result<Note, AppError> {
         let _guard = self.lock()?;
         let mut notes = self.read_unlocked()?;
-        let note = notes.iter_mut().find(|note| note.id == note_id)
-            .ok_or_else(|| AppError::new("not_found", "Заметка не найдена. Возможно, она уже удалена."))?;
+        let note = notes
+            .iter_mut()
+            .find(|note| note.id == note_id)
+            .ok_or_else(|| {
+                AppError::new(
+                    "not_found",
+                    "Заметка не найдена. Возможно, она уже удалена.",
+                )
+            })?;
         note.title = title;
         note.body = body;
         note.updated_at = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
@@ -101,7 +133,10 @@ impl NotesRepository {
         let count = notes.len();
         notes.retain(|note| note.id != note_id);
         if notes.len() == count {
-            return Err(AppError::new("not_found", "Заметка не найдена. Возможно, она уже удалена."));
+            return Err(AppError::new(
+                "not_found",
+                "Заметка не найдена. Возможно, она уже удалена.",
+            ));
         }
         self.write_unlocked(&notes)
     }

@@ -47,7 +47,9 @@ test('3D is usable during loading and settings preserve the existing canvas', as
   const original = await canvas.elementHandle();
   expect(original).not.toBeNull();
   await page.getByRole('button', { name: 'Фиолетовый', exact: true }).click();
-  await page.getByRole('slider', { name: 'Размер', exact: true }).fill('1.25');
+  const sizeSlider = page.getByRole('slider', { name: 'Размер', exact: true });
+  await sizeSlider.press('End');
+  for (let step = 0; step < 5; step++) await sizeSlider.press('ArrowLeft');
   await page.getByRole('switch', { name: 'Автовращение', exact: true }).uncheck();
   expect(await canvas.evaluate((element, other) => element === other, original)).toBe(true);
   await expect(page.getByText('125%', { exact: true })).toBeVisible();
