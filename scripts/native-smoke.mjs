@@ -20,6 +20,28 @@ let closeHelperExit;
 const port = 9225;
 
 async function launch() {
+  // Warm PowerShell before starting WebView2, outside the close timing window.
+  // Read only the test's own decimal PID from stdin when finish() sends it.
+  closeHelper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+    '[Console]::WriteLine("ready"); [Console]::Out.Flush(); $taskProcessId = 0; if (-not [int]::TryParse([Console]::ReadLine(), [ref]$taskProcessId) -or $taskProcessId -le 0) { throw "Invalid test process ID" }; $taskProcess = [System.Diagnostics.Process]::GetProcessById($taskProcessId); if (-not $taskProcess.CloseMainWindow()) { throw "Native main window was not found" }',
+  ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  closeHelperExit = once(closeHelper, 'exit');
+  closeHelperExit.catch(() => undefined);
+  closeHelper.stderr.on('data', (data) => process.stderr.write(data));
+  await new Promise((resolveReady, rejectReady) => {
+    let response = '';
+    const timeout = setTimeout(() => rejectReady(new Error('Close helper did not initialize')), 45000);
+    closeHelper.stdout.on('data', (data) => {
+      response += String(data);
+      if (response.includes('ready')) { clearTimeout(timeout); resolveReady(); }
+    });
+    closeHelper.once('error', (error) => { clearTimeout(timeout); rejectReady(error); });
+    closeHelper.once('exit', (code) => {
+      clearTimeout(timeout);
+      rejectReady(new Error('Close helper exited before its close command: ' + code));
+    });
+  });
+  console.log('Native WM_CLOSE helper ready; launching application');
   application = spawn(executable, [], {
     // This is the GUI under test; its first ShowWindow must remain visible.
     // Only the background PowerShell helper below is hidden.
@@ -35,23 +57,6 @@ async function launch() {
   exit.catch(() => undefined);
   const applicationPid = application.pid;
   assert.ok(Number.isSafeInteger(applicationPid) && applicationPid > 0);
-  // Warm the close helper before typing; cold PowerShell startup must not
-  // accidentally allow the 400ms debounce to save before WM_CLOSE is sent.
-  closeHelper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    '[Console]::WriteLine("ready"); $null = [Console]::ReadLine(); $taskProcess = [System.Diagnostics.Process]::GetProcessById(' + applicationPid + '); if (-not $taskProcess.CloseMainWindow()) { throw "Native main window was not found" }',
-  ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-  closeHelperExit = once(closeHelper, 'exit');
-  closeHelperExit.catch(() => undefined);
-  closeHelper.stderr.on('data', (data) => process.stderr.write(data));
-  await new Promise((resolveReady, rejectReady) => {
-    let response = '';
-    const timeout = setTimeout(() => rejectReady(new Error('Close helper did not initialize')), 10000);
-    closeHelper.stdout.on('data', (data) => {
-      response += String(data);
-      if (response.includes('ready')) { clearTimeout(timeout); resolveReady(); }
-    });
-    closeHelper.once('error', (error) => { clearTimeout(timeout); rejectReady(error); });
-  });
   const deadline = Date.now() + 45000;
   let endpoint;
   while (Date.now() < deadline) {
@@ -91,7 +96,7 @@ async function finish() {
   const closed = exit;
   // Signal the pre-warmed helper immediately after input. It targets only the
   // spawned application PID and exercises Rust's actual WindowEvent hook.
-  closeHelper.stdin.end('close\n');
+  closeHelper.stdin.end(String(application.pid) + '\n');
   let timeout;
   try {
     const [code] = await Promise.race([
