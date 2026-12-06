@@ -66,6 +66,16 @@ jobs:
           cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - name: Build native executable
         run: npm run tauri build -- --debug --no-bundle
+      - name: Preserve normal executable without test flags
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path artifacts/application -Force | Out-Null
+          Copy-Item src-tauri/target/debug/orbit-notes.exe artifacts/application/OrbitNotes.exe
+      - name: Build isolated native test executable
+        shell: pwsh
+        run: |
+          $nativeTestConfig = (Resolve-Path src-tauri/tauri.native-test.conf.json).Path
+          npm run tauri build -- --debug --no-bundle --config $nativeTestConfig
       - name: Ensure Microsoft WebView2 Runtime is installed
         shell: pwsh
         run: |
@@ -81,7 +91,7 @@ jobs:
         with:
           name: Orbit-Notes-Windows
           path: |
-            src-tauri/target/debug/orbit-notes.exe
+            artifacts/application/
             artifacts/native/
       - uses: actions/download-artifact@v4
         if: always()

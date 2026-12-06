@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "identifier": "dev.orbit-notes.native-test",
+  "app": {
+    "windows": [{
+      "label": "main",
+      "title": "Orbit Notes",
+      "width": 1180,
+      "height": 800,
+      "minWidth": 720,
+      "minHeight": 560,
+      "center": true,
+      "backgroundColor": "#f7f8fa",
+      "additionalBrowserArgs": "--remote-debugging-port=9225 --remote-debugging-address=127.0.0.1 --use-angle=swiftshader --enable-unsafe-swiftshader"
+    }]
+  }
+}

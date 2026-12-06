@@ -17,15 +17,16 @@ let page;
 let exit;
 let closeHelper;
 let closeHelperExit;
-let port = 9224;
+const port = 9225;
 
 async function launch() {
-  port += 1;
   application = spawn(executable, [], {
     // This is the GUI under test; its first ShowWindow must remain visible.
     // Only the background PowerShell helper below is hidden.
     windowsHide: false,
-    env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=' + port + ' --remote-debugging-address=127.0.0.1 --use-angle=swiftshader --enable-unsafe-swiftshader' },
+    // Test config supplies API-level flags: elevated WebView2 hosts ignore
+    // WEBVIEW2_* environment overrides. Production config has no debug port.
+    env: { ...process.env },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   application.stdout.on('data', (data) => process.stdout.write(data));
@@ -64,7 +65,7 @@ async function launch() {
   if (!endpoint) {
     const diagnostics = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       '$taskProcess = Get-Process -Id ' + applicationPid + ' -ErrorAction SilentlyContinue; $taskProcess | Select-Object Id,ProcessName,MainWindowTitle,MainWindowHandle,Responding | ConvertTo-Json -Compress; Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq ' + applicationPid + ' -or $_.Name -eq "msedgewebview2.exe" } | Select-Object ProcessId,ParentProcessId,Name,@{Name="DebugFlags";Expression={([regex]::Matches($_.CommandLine,"--remote-debugging-[^ ]+") | ForEach-Object Value) -join " "}} | ConvertTo-Json -Compress; Get-NetTCPConnection -LocalPort ' + port + ' -ErrorAction SilentlyContinue | Select-Object LocalAddress,LocalPort,State,OwningProcess | ConvertTo-Json -Compress',
-    ], { windowsHide: true }).catch((error) => ({ stdout: String(error), stderr: '' }));
+    ], { windowsHide: true }).catch((error) => ({ stdout: error.stdout || String(error), stderr: error.stderr || '' }));
     console.error('Native startup diagnostics:', diagnostics.stdout, diagnostics.stderr);
   }
   assert.ok(endpoint, 'WebView2 CDP endpoint must initialize');
@@ -105,10 +106,26 @@ async function finish() {
   await browser.close().catch(() => undefined);
   browser = undefined;
   application = undefined;
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    try { await fetch('http://127.0.0.1:' + port + '/json/version', { signal: AbortSignal.timeout(300) }); }
+    catch { return; }
+    await pause(100);
+  }
+  throw new Error('The previous WebView2 debug endpoint did not stop');
 }
 
 try {
   await launch();
+  // The test config uses a separate application identifier and data directory.
+  // Repeated manual runs can safely clean only that isolated Rust repository.
+  const previous = await invoke('get_notes');
+  for (const note of previous) await invoke('delete_note', { noteId: note.id });
+  if (previous.length) {
+    await page.reload();
+    await expect(page.getByRole('button', { name: 'Новая заметка', exact: true })).toBeEnabled();
+    await expect(page.getByText('Загружаем заметки…', { exact: true })).toHaveCount(0);
+  }
   const seeds = [
     ['Полезные ссылки', 'Tauri • React • Jotai • Babylon.js'],
     ['Встреча с командой', 'Обсудить прототип и собрать обратную связь.'],
@@ -132,18 +149,19 @@ try {
   await expect(page.locator('canvas')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  const before = await page.screenshot();
+  const before = await page.locator('canvas').screenshot();
   const started = Date.now();
   let readSettled = false;
   const pendingRead = invoke('get_notes').then((notes) => { readSettled = true; return notes; });
   await pause(350);
-  const during = await page.screenshot({ path: 'artifacts/native/sphere.png', fullPage: true });
+  const during = await page.locator('canvas').screenshot();
   assert.equal(readSettled, false, 'get_notes must still be pending while the scene renders');
   assert.ok(Date.now() - started < 1700, 'Renderer must respond before the delayed command completes');
   assert.notDeepEqual(before, during, 'Sphere must render changing frames DURING delayed get_notes');
   const persisted = await pendingRead;
   assert.ok(Date.now() - started >= 1900, 'get_notes must have its 2-second delay');
   assert.ok(persisted.some((note) => note.id === selected.id));
+  await page.screenshot({ path: 'artifacts/native/sphere.png', fullPage: true });
   results.push('2-second native get_notes with a live rotating Babylon scene passed');
 
   await page.getByRole('button', { name: 'Заметки', exact: true }).click();
