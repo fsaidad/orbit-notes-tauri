@@ -117,6 +117,8 @@ async function finish() {
 
 try {
   await launch();
+  assert.equal(await invoke('plugin:app|identifier'), 'dev.orbit-notes.native-test',
+    'Refusing to reset notes outside the isolated native test application');
   // The test config uses a separate application identifier and data directory.
   // Repeated manual runs can safely clean only that isolated Rust repository.
   const previous = await invoke('get_notes');
@@ -149,18 +151,35 @@ try {
   await expect(page.locator('canvas')).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  const before = await page.locator('canvas').screenshot();
-  const started = Date.now();
-  let readSettled = false;
-  const pendingRead = invoke('get_notes').then((notes) => { readSettled = true; return notes; });
-  await pause(350);
-  const during = await page.locator('canvas').screenshot();
-  assert.equal(readSettled, false, 'get_notes must still be pending while the scene renders');
-  assert.ok(Date.now() - started < 1700, 'Renderer must respond before the delayed command completes');
-  assert.notDeepEqual(before, during, 'Sphere must render changing frames DURING delayed get_notes');
-  const persisted = await pendingRead;
-  assert.ok(Date.now() - started >= 1900, 'get_notes must have its 2-second delay');
-  assert.ok(persisted.some((note) => note.id === selected.id));
+  // Measure inside the renderer: CDP screenshots can take several seconds on
+  // software-rendered CI and would otherwise outlast the command under test.
+  const liveRead = await page.evaluate(async () => {
+    const canvas = document.querySelector('canvas');
+    if (!canvas) throw new Error('Expected Babylon canvas');
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    await frame();
+    const before = canvas.toDataURL();
+    let settled = false;
+    const started = performance.now();
+    const pending = window.__TAURI_INTERNALS__.invoke('get_notes').then((notes) => {
+      settled = true;
+      return notes;
+    });
+    await new Promise((done) => setTimeout(done, 350));
+    await frame();
+    const during = canvas.toDataURL();
+    const sampleMs = performance.now() - started;
+    const pendingAtSample = !settled;
+    const notes = await pending;
+    return { pendingAtSample, sampleMs, changed: before !== during,
+      totalMs: performance.now() - started, ids: notes.map((note) => note.id) };
+  });
+  console.log('Native renderer timing:', JSON.stringify(liveRead));
+  assert.equal(liveRead.pendingAtSample, true, 'get_notes must still be pending while the scene renders');
+  assert.ok(liveRead.sampleMs < 1900, 'Renderer must respond before the delayed command completes');
+  assert.equal(liveRead.changed, true, 'Sphere must render changing frames DURING delayed get_notes');
+  assert.ok(liveRead.totalMs >= 1900, 'get_notes must have its 2-second delay');
+  assert.ok(liveRead.ids.includes(selected.id));
   await page.screenshot({ path: 'artifacts/native/sphere.png', fullPage: true });
   results.push('2-second native get_notes with a live rotating Babylon scene passed');
 
