@@ -1,0 +1,7 @@
+{
+  "passed": [
+    "Real Rust create/update and event synchronization passed",
+    "2-second native get_notes with a live rotating Babylon scene passed",
+    "Immediate close handshake and disk persistence after native restart passed"
+  ]
+}

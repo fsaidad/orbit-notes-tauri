@@ -25,7 +25,7 @@ npm run tauri dev
 npm test                 # тесты асинхронных сценариев без внешнего test runner
 npm run build            # strict TypeScript + frontend production build
 npm run test:e2e         # браузерные сценарии (после npx playwright install chromium)
-npm run test:native      # Windows: настоящий WebView2, после debug-сборки
+npm run test:native      # Windows: настоящий WebView2, после тестовой сборки ниже
 npm run test:rust        # тесты настоящего JSON-хранилища во временном каталоге
 npm run check:rust       # форматирование и clippy
 npm run tauri build      # нативное приложение и установщик
@@ -104,4 +104,16 @@ Babylon.js загружается отдельно от страницы зам�
 
 Иконки можно воспроизвести без зависимостей: `node scripts/generate-icons.mjs`.
 
-Нативный smoke-тест использует отдельный идентификатор `dev.orbit-notes.native-test` и отдельный каталог данных. Перед ним: `npm run tauri build -- --debug --no-bundle --config src-tauri/tauri.native-test.conf.json`, затем `npm run test:native`. В этой тестовой конфигурации включён локальный CDP-порт; обычная конфигурация его не включает. CI сохраняет обычный исполняемый файл до сборки тестового варианта.
+### Нативный smoke-тест на Windows
+
+Тест использует отдельный идентификатор `dev.orbit-notes.native-test` и отдельный каталог данных. Он очищает только тестовые заметки; идентификатор проверяется до очистки. В PowerShell:
+
+```powershell
+$nativeTestConfig = (Resolve-Path src-tauri/tauri.native-test.conf.json).Path
+npm run tauri build -- --debug --no-bundle --config $nativeTestConfig
+npm run test:native
+```
+
+Тестовая конфигурация включает локальный CDP-порт 9225 для Playwright. Обычная конфигурация его не включает. CI сохраняет обычный исполняемый файл до сборки тестового варианта; оба используют одинаковый код приложения. Кадры сравниваются внутри WebView, пока Rust-команда ещё выполняется, без зависимости от длительности внешнего screenshot. Закрытие инициируется настоящим `WM_CLOSE`, после чего приложение запускается заново и проверяет текст с последним введённым символом.
+
+CI выполняет проверки с правами чтения репозитория и публикует исполняемый файл, отчёты и скриншоты в artifacts соответствующего запуска. Он не меняет исходники и не зависит от artifacts старых запусков.

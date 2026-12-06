@@ -37,9 +37,6 @@ jobs:
     name: Native Windows validation
     runs-on: windows-latest
     timeout-minutes: 40
-    permissions:
-      contents: write
-      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -93,27 +90,3 @@ jobs:
           path: |
             artifacts/application/
             artifacts/native/
-      - uses: actions/download-artifact@v4
-        if: always()
-        with:
-          name: Orbit-Notes-UI
-          run-id: 47527247266
-          github-token: ${{ github.token }}
-          path: artifacts/browser-evidence
-      - name: Prepare validated source snapshot
-        if: always()
-        shell: pwsh
-        env:
-          SNAPSHOT_BRANCH: ci/validated-${{ github.run_id }}
-        run: |
-          New-Item -ItemType Directory -Path docs/screenshots -Force | Out-Null
-          if (Test-Path artifacts/browser-evidence/artifacts/screenshots/notes.png) { Copy-Item artifacts/browser-evidence/artifacts/screenshots/notes.png docs/screenshots/notes.png }
-          if (Test-Path artifacts/browser-evidence/artifacts/screenshots/sphere.png) { Copy-Item artifacts/browser-evidence/artifacts/screenshots/sphere.png docs/screenshots/sphere.png }
-          if (Test-Path artifacts/native/failure.png) { Copy-Item artifacts/native/failure.png docs/screenshots/native-failure.png }
-          if (Test-Path artifacts/native/notes.png) { Copy-Item artifacts/native/notes.png docs/screenshots/notes.png }
-          if (Test-Path artifacts/native/sphere.png) { Copy-Item artifacts/native/sphere.png docs/screenshots/sphere.png }
-          if (Test-Path artifacts/native/results.json) { Copy-Item artifacts/native/results.json docs/native-smoke-results.json }
-          git checkout -b $env:SNAPSHOT_BRANCH
-          git add package-lock.json src-tauri/Cargo.lock src-tauri/src docs
-          git -c user.name="Dmitry Mikhailov" -c user.email="fsaidad54673@yandex.ru" commit -m "chore: record validated lockfiles, formatting and screenshots"
-          git push origin HEAD:refs/heads/$env:SNAPSHOT_BRANCH
