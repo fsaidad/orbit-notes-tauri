@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { chromium, expect } from '@playwright/test';
@@ -18,12 +18,22 @@ let exit;
 let closeHelper;
 let closeHelperExit;
 const port = 9225;
+const menuScript = await readFile('scripts/native-menu.ps1', 'utf8');
+
+async function nativeMenu(action) {
+  const result = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', menuScript], {
+    windowsHide: true,
+    timeout: 45000,
+    env: { ...process.env, ORBIT_SMOKE_PID: String(application.pid), ORBIT_SMOKE_ACTION: action },
+  });
+  return result.stdout.trim();
+}
 
 async function launch() {
   // Warm PowerShell before starting WebView2, outside the close timing window.
   // Read only the test's own decimal PID from stdin when finish() sends it.
   closeHelper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    '[Console]::WriteLine("ready"); [Console]::Out.Flush(); $taskProcessId = 0; if (-not [int]::TryParse([Console]::ReadLine(), [ref]$taskProcessId) -or $taskProcessId -le 0) { throw "Invalid test process ID" }; $taskProcess = [System.Diagnostics.Process]::GetProcessById($taskProcessId); if (-not $taskProcess.CloseMainWindow()) { throw "Native main window was not found" }',
+    '[Console]::WriteLine("ready"); [Console]::Out.Flush(); while ($null -ne ($taskLine = [Console]::ReadLine())) { $taskProcessId = 0; if (-not [int]::TryParse($taskLine, [ref]$taskProcessId) -or $taskProcessId -le 0) { throw "Invalid test process ID" }; $taskProcess = [System.Diagnostics.Process]::GetProcessById($taskProcessId); if (-not $taskProcess.CloseMainWindow()) { throw "Native main window was not found" }; [Console]::WriteLine("sent"); [Console]::Out.Flush() }',
   ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   closeHelperExit = once(closeHelper, 'exit');
   closeHelperExit.catch(() => undefined);
@@ -124,6 +134,11 @@ try {
   await launch();
   assert.equal(await invoke('plugin:app|identifier'), 'dev.orbit-notes.native-test',
     'Refusing to reset notes outside the isolated native test application');
+  await assert.rejects(promisify(execFile)(executable, [], { windowsHide: true, timeout: 15000 }),
+    (error) => error.code === 1 && /Orbit Notes уже запущен/.test(error.stderr),
+    'A second native process must exit before opening the shared repository');
+  assert.equal(application.exitCode, null, 'The first process must remain alive');
+  results.push('A second native process is rejected while the first retains its lock');
   // The test config uses a separate application identifier and data directory.
   // Repeated manual runs can safely clean only that isolated Rust repository.
   const previous = await invoke('get_notes');
@@ -188,7 +203,33 @@ try {
   await page.screenshot({ path: 'artifacts/native/sphere.png', fullPage: true });
   results.push('2-second native get_notes with a live rotating Babylon scene passed');
 
+  assert.equal(await nativeMenu('status'), 'enabled');
+  assert.equal(await nativeMenu('create'), 'created');
   await page.getByRole('button', { name: 'Заметки', exact: true }).click();
+  await expect(page.locator('.sidebar-label span').last()).toHaveText('05');
+  await expect(page.getByRole('button', { name: /Без названия/ })).toHaveCount(1);
+  results.push('Real native New Note menu command updates the list from the sphere page');
+
+  assert.ok(process.env.APPDATA, 'Windows app data directory must exist');
+  const notesPath = resolve(process.env.APPDATA, 'dev.orbit-notes.native-test', 'notes.json');
+  const backupPath = notesPath + '.smoke-backup';
+  await rename(notesPath, backupPath);
+  let faultDirectory = false;
+  try {
+    await mkdir(notesPath);
+    faultDirectory = true;
+    await page.getByRole('textbox', { name: 'Текст заметки', exact: true }).fill('Черновик при ошибке диска');
+    closeHelper.stdin.write(String(application.pid) + '\n');
+    await expect(page.getByRole('alert').filter({ hasText: 'Окно осталось открытым' })).toBeVisible();
+    await expect(page.getByRole('textbox', { name: 'Текст заметки', exact: true })).toBeEnabled();
+    await expect(page.getByRole('textbox', { name: 'Текст заметки', exact: true })).toHaveValue('Черновик при ошибке диска');
+    assert.equal(application.exitCode, null, 'Failed flush must not close the process');
+    assert.equal(await nativeMenu('status'), 'enabled', 'Cancel close must restore the native menu');
+    results.push('Real disk failure keeps the draft/window and restores the native menu after failed close');
+  } finally {
+    try { if (faultDirectory) await rmdir(notesPath); }
+    finally { await rename(backupPath, notesPath); }
+  }
   const finalBody = 'Нативная проверка: последний символ сохраняется сразу после ввода 🪐';
   await page.getByRole('textbox', { name: 'Текст заметки', exact: true }).fill(finalBody);
   // No wait for debounce: exercise WM_CLOSE -> Rust prevention -> flush -> Rust exit.

@@ -2,7 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'jotai';
 import { appReadyAtom, appStore, controller } from './state/store.ts';
-import { completeClose, connectDesktop } from './api/desktop.ts';
+import { cancelClose, completeClose, connectDesktop } from './api/desktop.ts';
 import App from './App.tsx';
 import './styles.css';
 
@@ -15,7 +15,7 @@ createRoot(root).render(<StrictMode><Provider store={appStore}><App /></Provider
 void connectDesktop({
   created: (note) => controller.receiveCreated(note),
   error: (error) => controller.reportError(error),
-  close: () => { void controller.close(completeClose); },
+  close: () => { void controller.close(completeClose, cancelClose); },
 }).then((disconnect) => {
   appStore.set(appReadyAtom, true);
   void controller.load();

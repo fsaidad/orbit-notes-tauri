@@ -38,6 +38,7 @@ export interface NotesState {
   notes: Record<string, Note>;
   order: string[];
   drafts: Record<string, Draft>;
+  deletedIds: Record<string, true>;
   selectedId: string | null;
   loading: boolean;
   loaded: boolean;
@@ -54,7 +55,7 @@ export interface StatePort {
 
 export function initialNotesState(): NotesState {
   return {
-    notes: {}, order: [], drafts: {}, selectedId: null,
+    notes: {}, order: [], drafts: {}, deletedIds: {}, selectedId: null,
     loading: false, loaded: false, loadError: null,
     creating: false, closing: false, notices: [],
   };

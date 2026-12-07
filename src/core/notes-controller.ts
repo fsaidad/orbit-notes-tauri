@@ -12,7 +12,6 @@ export class NotesController {
   private pendingCreate: Promise<void> | null = null;
   private closeTask: Promise<void> | null = null;
   private loadGeneration = 0;
-  private mutationGeneration = 0;
   private noticeSequence = 0;
 
   constructor(port: StatePort, api: NotesApi, debounceMs = 400) {
@@ -36,31 +35,46 @@ export class NotesController {
 
   async load(): Promise<void> {
     const request = ++this.loadGeneration;
-    const mutation = this.mutationGeneration;
+    const before = this.port.get().notes;
     this.patch((s) => ({ ...s, loading: true, loadError: null }));
     try {
       const notes = await this.api.getNotes();
       if (request !== this.loadGeneration) return;
-      // An event/CRUD operation may have committed after the snapshot was taken.
-      // A retry gets a fresh snapshot; never replace newer state with an old one.
-      if (mutation !== this.mutationGeneration) {
-        await this.load();
-        return;
-      }
       this.patch((s) => {
-        const byId = Object.fromEntries(notes.map((n) => [n.id, n]));
-        const selectedId = s.selectedId && byId[s.selectedId] ? s.selectedId : notes[0]?.id ?? null;
-        return { ...s, notes: byId, order: notes.map((n) => n.id), selectedId,
+        // Merge a read with commits/events accepted after it started. Drafts
+        // remain independent, so typing never invalidates an entire response.
+        const merged = new Map<string, Note>();
+        const incomingIds: string[] = [];
+        for (const note of notes) {
+          if (s.deletedIds[note.id] === true) continue;
+          const current = s.notes[note.id];
+          merged.set(note.id, current && current !== before[note.id] ? current : note);
+          incomingIds.push(note.id);
+        }
+        const localOnly = s.order.filter((id) => s.deletedIds[id] !== true && !merged.has(id)
+          && s.notes[id] !== before[id]);
+        for (const id of localOnly) {
+          const current = s.notes[id];
+          if (current) merged.set(id, current);
+        }
+        const byId = Object.fromEntries(merged);
+        const order = [...localOnly, ...incomingIds];
+        const selectedId = s.selectedId && byId[s.selectedId] ? s.selectedId : order[0] ?? null;
+        return { ...s, notes: byId, order, selectedId,
           loaded: true, loading: false, loadError: null };
       });
     } catch (error) {
       if (request !== this.loadGeneration) return;
       this.patch((s) => ({ ...s, loading: false, loadError: errorMessage(error) }));
+      this.reportError(new Error(`Не удалось загрузить заметки: ${errorMessage(error)}`));
     }
   }
 
   receiveCreated(note: Note): void {
-    this.mutationGeneration += 1;
+    const state = this.port.get();
+    // Rust IDs are never reused. Late/duplicate creation events must not
+    // resurrect a deleted note or replace a newer acknowledged update.
+    if (state.deletedIds[note.id] === true || Object.hasOwn(state.notes, note.id)) return;
     this.patch((s) => ({
       ...s, notes: { ...s.notes, [note.id]: note },
       order: [note.id, ...s.order.filter((id) => id !== note.id)],
@@ -108,7 +122,6 @@ export class NotesController {
       savedRevision: existing?.savedRevision ?? 0,
       saving: existing?.saving ?? false, deleting: false, error: null,
     };
-    this.mutationGeneration += 1;
     this.patch((s) => ({ ...s, drafts: { ...s.drafts, [id]: draft } }));
     this.cancelTimer(id);
     this.timers.set(id, setTimeout(() => this.saveInBackground(id), this.delay));
@@ -147,7 +160,6 @@ export class NotesController {
       });
       try {
         const saved = await this.api.updateNote(id, input);
-        this.mutationGeneration += 1;
         this.patch((s) => {
           const current = s.drafts[id];
           if (!s.notes[id] || !current) return s;
@@ -157,12 +169,15 @@ export class NotesController {
           } };
         });
       } catch (error) {
+        const failed = this.port.get().drafts[id];
+        const title = failed?.title.trim() || this.port.get().notes[id]?.title.trim() || 'Без названия';
         this.patch((s) => {
           const current = s.drafts[id];
           return current ? { ...s, drafts: { ...s.drafts,
             [id]: { ...current, saving: false, error: errorMessage(error) },
           } } : s;
         });
+        this.reportError(new Error(`Не удалось сохранить заметку «${title}»: ${errorMessage(error)}`));
         throw error;
       }
     }
@@ -192,7 +207,6 @@ export class NotesController {
       // Wait out any already issued update; no later update can resurrect this note.
       await this.saves.get(id)?.catch(() => undefined);
       await this.api.deleteNote(id);
-      this.mutationGeneration += 1;
       this.patch((s) => {
         const notes = { ...s.notes };
         const drafts = { ...s.drafts };
@@ -200,7 +214,7 @@ export class NotesController {
         delete drafts[id];
         const position = s.order.indexOf(id);
         const order = s.order.filter((key) => key !== id);
-        return { ...s, notes, drafts, order,
+        return { ...s, notes, drafts, order, deletedIds: { ...s.deletedIds, [id]: true },
           selectedId: s.selectedId === id ? order[Math.min(position, order.length - 1)] ?? null : s.selectedId };
       });
     } catch (error) {
@@ -224,7 +238,7 @@ export class NotesController {
     if (failed?.status === 'rejected') throw failed.reason;
   }
 
-  close(finish: () => Promise<void>): Promise<void> {
+  close(finish: () => Promise<void>, cancel?: () => Promise<void>): Promise<void> {
     if (this.closeTask) return this.closeTask;
     this.patch((s) => ({ ...s, closing: true }));
     const task = (async () => {
@@ -233,6 +247,10 @@ export class NotesController {
         await finish();
       } catch (error) {
         this.reportError(new Error(`Окно осталось открытым: ${errorMessage(error)}`));
+        try { await cancel?.(); }
+        catch (cancelError) {
+          this.reportError(new Error(`Не удалось восстановить нативное меню: ${errorMessage(cancelError)}`));
+        }
         this.patch((s) => ({ ...s, closing: false }));
       }
     })().finally(() => { this.closeTask = null; });

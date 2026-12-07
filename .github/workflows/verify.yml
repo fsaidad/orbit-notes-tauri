@@ -52,15 +52,16 @@ jobs:
           cache-on-failure: true
       - name: Install locked dependencies
         run: npm ci
-      - name: Core tests and strict frontend build
-        run: |
-          npm test
-          npm run build
-      - name: Verify Rust formatting, tests and lints
-        run: |
-          cargo fmt --manifest-path src-tauri/Cargo.toml --check
-          cargo test --manifest-path src-tauri/Cargo.toml --locked
-          cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+      - name: Core tests
+        run: npm test
+      - name: Strict frontend build
+        run: npm run build
+      - name: Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Rust lints
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - name: Build native executable
         run: npm run tauri build -- --debug --no-bundle
       - name: Preserve normal executable without test flags

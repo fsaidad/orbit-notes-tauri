@@ -15,10 +15,10 @@ function note(id: string, body = ''): Note {
   return { id, title: id, body, updatedAt: '2026-12-05T10:00:00.000Z' };
 }
 
-function harness(overrides: Partial<NotesApi> = {}, debounceMs = 400) {
+function harness(overrides: Partial<NotesApi> = {}, debounceMs = 400, initial: Partial<NotesState> = {}) {
   let state: NotesState = {
     ...initialNotesState(), notes: { a: note('a'), b: note('b') },
-    order: ['a', 'b'], selectedId: 'a', loaded: true,
+    order: ['a', 'b'], selectedId: 'a', loaded: true, ...initial,
   };
   const writes: { id: string; input: NoteInput }[] = [];
   const api: NotesApi = {
@@ -182,7 +182,7 @@ test('old get_notes snapshot cannot erase a note created by the native menu', as
   await loading;
   assert.ok(h.state().notes.c);
   assert.equal(h.state().order.filter((id) => id === 'c').length, 1);
-  assert.equal(reads, 2);
+  assert.equal(reads, 1);
 });
 
 test('newer load wins when requests complete in reverse order', async () => {
@@ -202,6 +202,7 @@ test('loading error is visible without erasing existing state', async () => {
   assert.equal(h.state().loadError, 'Broken JSON');
   assert.ok(h.state().notes.a);
   assert.equal(h.state().loading, false);
+  assert.ok(h.state().notices.some((notice) => notice.message.includes('Broken JSON')));
 });
 
 test('create racing with close is awaited before finishing', async () => {
@@ -223,4 +224,173 @@ test('native created events are idempotent and preserve the selected note', () =
   h.controller.receiveCreated(note('c'));
   assert.equal(h.state().selectedId, 'a');
   assert.deepEqual(h.state().order, ['c', 'a', 'b']);
+});
+
+test('a failed background save reports the affected note after selecting another note', async () => {
+  const pending = deferred<Note>();
+  const h = harness({ updateNote: async () => pending.promise });
+  h.controller.edit('a', { title: 'Alpha important', body: 'valuable draft' });
+  h.controller.select('b');
+  pending.reject({ code: 'io', message: 'Disk full' });
+  await assert.rejects(h.controller.save('a'));
+  assert.equal(h.state().selectedId, 'b');
+  assert.equal(h.state().drafts.a?.body, 'valuable draft');
+  assert.equal(h.state().drafts.a?.error, 'Disk full');
+  assert.ok(h.state().notices.some((notice) => notice.message.includes('Disk full') && notice.message.includes('Alpha important')));
+});
+
+test('initial load completes once despite typing and successful saves during the request', async () => {
+  const pending = deferred<Note[]>();
+  let reads = 0;
+  const h = harness({ getNotes: async () => { reads += 1; return pending.promise; } }, 400, {
+    ...initialNotesState(),
+  });
+  const loading = h.controller.load();
+  await h.controller.create();
+  for (let revision = 1; revision <= 4; revision++) {
+    h.controller.edit('c', { title: 'New note', body: `saved ${revision}` });
+    await h.controller.save('c');
+  }
+  h.controller.edit('c', { title: 'New note', body: 'still typing' });
+  pending.resolve([note('old', 'previously persisted'), { ...note('c'), title: 'New note', body: 'saved 4' }]);
+  await loading;
+  assert.equal(reads, 1);
+  assert.equal(h.state().loading, false);
+  assert.equal(h.state().loaded, true);
+  assert.equal(h.state().notes.old?.body, 'previously persisted');
+  assert.equal(h.state().selectedId, 'c');
+  assert.equal(h.state().drafts.c?.body, 'still typing');
+  assert.equal(h.state().notes.c?.body, 'saved 4');
+  await h.controller.flush();
+  assert.equal(h.state().notes.c?.body, 'still typing');
+});
+
+test('one stale snapshot cannot undo create, update and delete committed during its request', async () => {
+  const pending = deferred<Note[]>();
+  let reads = 0;
+  const h = harness({ getNotes: async () => { reads += 1; return pending.promise; } });
+  const loading = h.controller.load();
+  await h.controller.create();
+  h.controller.edit('a', { title: 'A new title', body: 'committed after request started' });
+  await h.controller.save('a');
+  await h.controller.remove('b');
+  pending.resolve([note('a', 'stale'), note('b', 'already deleted'), note('old', 'unchanged from storage')]);
+  await loading;
+  assert.equal(reads, 1);
+  assert.ok(h.state().notes.c);
+  assert.equal(h.state().notes.a?.title, 'A new title');
+  assert.equal(h.state().notes.a?.body, 'committed after request started');
+  assert.equal(h.state().notes.b, undefined);
+  assert.equal(h.state().order.includes('b'), false);
+  assert.equal(h.state().notes.old?.body, 'unchanged from storage');
+  assert.equal(h.state().selectedId, 'c');
+});
+
+test('a failed dirty draft overlays a fresh snapshot without blocking list loading', async () => {
+  const pending = deferred<Note[]>();
+  const h = harness({
+    getNotes: async () => pending.promise,
+    updateNote: async () => { throw new Error('Permission denied'); },
+  });
+  const loading = h.controller.load();
+  h.controller.edit('a', { title: 'Keep my title', body: 'unsaved and valuable' });
+  await assert.rejects(h.controller.save('a'));
+  pending.resolve([note('a', 'persisted old body'), note('b'), note('from-disk')]);
+  await loading;
+  assert.equal(h.state().loading, false);
+  assert.ok(h.state().notes['from-disk']);
+  assert.equal(h.state().notes.a?.body, 'persisted old body');
+  assert.equal(h.state().drafts.a?.body, 'unsaved and valuable');
+  assert.equal(h.state().drafts.a?.error, 'Permission denied');
+});
+
+test('a delayed created event cannot resurrect a note already observed through a load and then deleted', async () => {
+  const h = harness({ getNotes: async () => [note('a'), note('b'), note('c')] });
+  await h.controller.load();
+  h.controller.select('c');
+  await h.controller.remove('c');
+  h.controller.receiveCreated(note('c'));
+  assert.equal(h.state().notes.c, undefined);
+  assert.equal(h.state().drafts.c, undefined);
+  assert.equal(h.state().order.includes('c'), false);
+  let finished = false;
+  await h.controller.close(async () => { finished = true; });
+  assert.equal(finished, true);
+});
+
+test('a deleted note stays deleted across later snapshots and repeated stale created events', async () => {
+  const h = harness({ getNotes: async () => [note('a'), note('b')] });
+  await h.controller.remove('a');
+  await h.controller.load();
+  h.controller.receiveCreated(note('a'));
+  h.controller.receiveCreated(note('a'));
+  assert.equal(h.state().notes.a, undefined);
+  assert.equal(h.state().order.includes('a'), false);
+  assert.equal(h.state().selectedId, 'b');
+});
+
+test('a failed delete does not make the retained note disappear from subsequent loads', async () => {
+  const h = harness({ deleteNote: async () => { throw new Error('Permission denied'); } });
+  await h.controller.remove('a');
+  await h.controller.load();
+  assert.ok(h.state().notes.a);
+  assert.ok(h.state().order.includes('a'));
+  assert.equal(h.state().selectedId, 'a');
+  assert.equal(h.state().drafts.a?.deleting, false);
+});
+
+test('a duplicate created event cannot roll a later successful update back to its original contents', async () => {
+  const created = note('c', 'created body');
+  const h = harness();
+  h.controller.receiveCreated(created);
+  h.controller.edit('c', { title: 'Updated C', body: 'newer committed body' });
+  await h.controller.save('c');
+  h.controller.receiveCreated(created);
+  assert.equal(h.state().notes.c?.title, 'Updated C');
+  assert.equal(h.state().notes.c?.body, 'newer committed body');
+  assert.equal(h.state().drafts.c?.body, 'newer committed body');
+  assert.equal(h.state().order.filter((id) => id === 'c').length, 1);
+});
+
+test('a failed close awaits native cancellation before allowing editing again', async () => {
+  const canceled = deferred<void>();
+  let cancelStarted = false;
+  let finished = false;
+  const h = harness({ updateNote: async () => { throw new Error('Disk full'); } });
+  h.controller.edit('a', { title: 'A', body: 'valuable draft' });
+  const closing = h.controller.close(async () => { finished = true; }, async () => {
+    cancelStarted = true;
+    return canceled.promise;
+  });
+  // The rejection handler reaches cancel through several promise continuations.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(cancelStarted, true);
+  assert.equal(h.state().closing, true);
+  h.controller.edit('a', { title: 'blocked', body: 'not accepted until cancellation completes' });
+  assert.equal(h.state().drafts.a?.body, 'valuable draft');
+  canceled.resolve();
+  await closing;
+  assert.equal(finished, false);
+  assert.equal(h.state().closing, false);
+  assert.equal(h.state().drafts.a?.body, 'valuable draft');
+});
+
+test('native cancellation rejection is visible, unlocks editing and permits a later successful close', async () => {
+  let fail = true;
+  let finished = false;
+  const h = harness({ updateNote: async (id, input) => {
+    if (fail) throw new Error('Disk full');
+    return { ...note(id), ...input };
+  } });
+  h.controller.edit('a', { title: 'A', body: 'valuable draft' });
+  await h.controller.close(async () => { finished = true; }, async () => { throw new Error('Native reset failed'); });
+  assert.equal(finished, false);
+  assert.equal(h.state().closing, false);
+  assert.ok(h.state().notices.some((notice) => notice.message.includes('Native reset failed')));
+  assert.equal(h.state().drafts.a?.body, 'valuable draft');
+  fail = false;
+  h.controller.edit('a', { title: 'A', body: 'edited after cancellation failure' });
+  await h.controller.close(async () => { finished = true; });
+  assert.equal(finished, true);
+  assert.equal(h.state().notes.a?.body, 'edited after cancellation failure');
 });

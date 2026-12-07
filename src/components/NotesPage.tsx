@@ -83,7 +83,9 @@ export default function NotesPage() {
             <button className={`note-item ${id === state.selectedId ? 'selected' : ''}`}
               aria-current={id === state.selectedId ? 'true' : undefined}
               disabled={state.closing || live?.deleting} onClick={() => controller.select(id)}>
-              <span className="note-item-title">{displayTitle(live?.title ?? item.title)}{dirty && <span className="dirty-dot" aria-label="Есть несохранённые изменения" />}</span>
+              <span className="note-item-title">{displayTitle(live?.title ?? item.title)}{live?.error
+                ? <span className="note-error-mark" role="img" aria-label="Ошибка сохранения" title={live.error}>!</span>
+                : dirty && <span className="dirty-dot" aria-label="Есть несохранённые изменения" />}</span>
               <span className="note-item-preview">{(live?.body ?? item.body).replace(/\s+/g, ' ').trim() || 'Пока без текста'}</span>
               <time dateTime={item.updatedAt}>{displayDate(item.updatedAt)}</time>
             </button>

@@ -36,6 +36,35 @@ test('note creation and deletion update the visible list', async ({ page }) => {
   await expect(page.getByRole('textbox', { name: 'Заголовок', exact: true })).toBeVisible();
 });
 
+test('a background save failure remains visible on another note and on the sphere page', async ({ page }) => {
+  // Fault only the browser demo's transformed API module. No product hooks or
+  // private controller fields are needed to exercise real editor actions.
+  await page.route(/\/src\/api\/demo\.ts(?:\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const injected = source.replace(/async updateNote\(id,\s*input\)\s*\{/, '$& throw new Error("ReviewDiskFull");');
+    expect(injected).not.toBe(source);
+    await route.fulfill({ response, body: injected });
+  });
+  await page.goto('/');
+  const body = page.getByRole('textbox', { name: 'Текст заметки', exact: true });
+  await expect(body).toBeVisible();
+  await body.fill('Ценный черновик при ошибке диска');
+  await page.getByRole('button', { name: /План на неделю/ }).click();
+  const failure = page.getByRole('alert').filter({ hasText: 'ReviewDiskFull' });
+  await expect(failure).toBeVisible();
+  await expect(failure).toContainText('Идеи для проекта');
+  await expect(page.getByRole('button', { name: /Идеи для проекта/ })
+    .getByRole('img', { name: 'Ошибка сохранения', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '3D-сфера', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Настройки сферы' })).toBeVisible();
+  await expect(failure).toBeVisible();
+  await page.getByRole('button', { name: 'Заметки', exact: true }).click();
+  await page.getByRole('button', { name: /Идеи для проекта/ }).click();
+  await expect(body).toHaveValue('Ценный черновик при ошибке диска');
+  await expect(page.locator('.inline-error')).toContainText('ReviewDiskFull');
+});
+
 test('3D is usable during loading and settings preserve the existing canvas', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));

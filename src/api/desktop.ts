@@ -63,3 +63,7 @@ export async function connectDesktop(handlers: DesktopHandlers): Promise<Unliste
 export async function completeClose(): Promise<void> {
   if (desktopMode) await invoke<void>('complete_close');
 }
+
+export async function cancelClose(): Promise<void> {
+  if (desktopMode) await invoke<void>('cancel_close');
+}

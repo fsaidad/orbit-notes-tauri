@@ -4,6 +4,7 @@ version = "1.0.0"
 description = "A focused notes app with a small 3D orbit"
 authors = ["Orbit Notes contributors"]
 edition = "2021"
+rust-version = "1.89"
 
 [lib]
 name = "orbit_notes_lib"
