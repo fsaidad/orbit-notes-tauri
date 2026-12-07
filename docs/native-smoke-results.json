@@ -1,7 +1,30 @@
 {
+  "source": {
+    "runId": 47761175386,
+    "commit": "07e679b7fe17e5c64f01ff66ef60f7e5cc205303",
+    "jobId": 146435734023,
+    "capturedFrom": "GitHub Actions job stdout",
+    "url": "https://github.com/fsaidad/orbit-notes-tauri/actions/runs/47761175386"
+  },
   "passed": [
+    "A second native process is rejected while the first retains its lock",
+    "A delayed native created event cannot resurrect a successfully deleted note",
     "Real Rust create/update and event synchronization passed",
     "2-second native get_notes with a live rotating Babylon scene passed",
+    "Real native New Note menu command updates the list from the sphere page",
+    "Real disk failure keeps the draft/window and restores the native menu after failed close",
     "Immediate close handshake and disk persistence after native restart passed"
-  ]
+  ],
+  "renderer": {
+    "pendingAtSample": true,
+    "sampleMs": 605.5,
+    "changed": true,
+    "totalMs": 2720.29999999993,
+    "ids": [
+      "a766d8d1-72a9-4724-9a56-e99e4aa55493",
+      "a69a08fc-3486-44e5-9423-ba69c8366d45",
+      "53d9b415-e4d1-4912-a4b9-0195eddc24c1",
+      "91c47a3f-cc09-4410-bb13-bf1703fe9e56"
+    ]
+  }
 }
