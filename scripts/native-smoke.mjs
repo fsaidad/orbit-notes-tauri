@@ -19,44 +19,71 @@ let application;
 let browser;
 let page;
 let exit;
-let closeHelper;
-let closeHelperExit;
+let nativeHelper;
+let nativeHelperExit;
+let nativeWaiter;
+let helperFailure;
+let helperStderr = '';
 const port = 9225;
 const menuScript = await readFile('scripts/native-menu.ps1', 'utf8');
 
-async function nativeMenu(action) {
-  const result = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', menuScript], {
-    windowsHide: true,
-    timeout: 45000,
-    env: { ...process.env, ORBIT_SMOKE_PID: String(application.pid), ORBIT_SMOKE_ACTION: action },
+async function warmNativeHelper() {
+  if (nativeHelper) return;
+  nativeHelper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', menuScript],
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  nativeHelperExit = once(nativeHelper, 'exit');
+  nativeHelperExit.catch(() => undefined);
+  nativeHelper.stderr.on('data', (data) => { helperStderr += String(data); process.stderr.write(data); });
+  await new Promise((resolveReady, rejectReady) => {
+    let buffer = '';
+    const fail = (error) => {
+      clearTimeout(timeout);
+      helperFailure = error;
+      rejectReady(error);
+      nativeWaiter?.reject(error);
+    };
+    const timeout = setTimeout(() => fail(new Error('Native helper did not initialize: ' + helperStderr)), 45000);
+    nativeHelper.stdout.on('data', (data) => {
+      buffer += String(data);
+      let end;
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, end).trim();
+        buffer = buffer.slice(end + 1);
+        if (line === 'ready') { clearTimeout(timeout); resolveReady(); }
+        else nativeWaiter?.resolve(line);
+      }
+    });
+    nativeHelper.once('error', fail);
+    nativeHelper.once('exit', (code) => fail(new Error('Native helper exited: ' + code + ' ' + helperStderr)));
   });
-  return result.stdout.trim();
+  console.log('Native menu/WM_CLOSE helper compiled and ready');
+}
+
+function nativeMenu(action) {
+  if (helperFailure) return Promise.reject(helperFailure);
+  assert.ok(application?.pid && nativeHelper && nativeHelper.exitCode === null);
+  assert.equal(nativeWaiter, undefined, 'Native helper requests must be serialized');
+  return new Promise((resolveCommand, rejectCommand) => {
+    const timeout = setTimeout(() => {
+      const error = new Error('Native helper command timed out: ' + action + ' ' + helperStderr);
+      helperFailure = error;
+      nativeWaiter?.reject(error);
+      nativeHelper.kill();
+    }, 15000);
+    nativeWaiter = {
+      resolve: (line) => { clearTimeout(timeout); nativeWaiter = undefined; resolveCommand(line); },
+      reject: (error) => { clearTimeout(timeout); nativeWaiter = undefined; rejectCommand(error); },
+    };
+    nativeHelper.stdin.write(String(application.pid) + ' ' + action + '\n', (error) => {
+      if (error) nativeWaiter?.reject(error);
+    });
+  });
 }
 
 async function launch() {
+  // Compile the bridge before GUI/software rendering and reuse it across restarts.
+  await warmNativeHelper();
   const started = Date.now();
-  // Warm PowerShell before starting WebView2, outside the close timing window.
-  // Read only the test's own decimal PID from stdin when finish() sends it.
-  closeHelper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-    '[Console]::WriteLine("ready"); [Console]::Out.Flush(); while ($null -ne ($taskLine = [Console]::ReadLine())) { $taskProcessId = 0; if (-not [int]::TryParse($taskLine, [ref]$taskProcessId) -or $taskProcessId -le 0) { throw "Invalid test process ID" }; $taskProcess = [System.Diagnostics.Process]::GetProcessById($taskProcessId); if (-not $taskProcess.CloseMainWindow()) { throw "Native main window was not found" }; [Console]::WriteLine("sent"); [Console]::Out.Flush() }',
-  ], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
-  closeHelperExit = once(closeHelper, 'exit');
-  closeHelperExit.catch(() => undefined);
-  closeHelper.stderr.on('data', (data) => process.stderr.write(data));
-  await new Promise((resolveReady, rejectReady) => {
-    let response = '';
-    const timeout = setTimeout(() => rejectReady(new Error('Close helper did not initialize')), 45000);
-    closeHelper.stdout.on('data', (data) => {
-      response += String(data);
-      if (response.includes('ready')) { clearTimeout(timeout); resolveReady(); }
-    });
-    closeHelper.once('error', (error) => { clearTimeout(timeout); rejectReady(error); });
-    closeHelper.once('exit', (code) => {
-      clearTimeout(timeout);
-      rejectReady(new Error('Close helper exited before its close command: ' + code));
-    });
-  });
-  console.log('Native WM_CLOSE helper ready; launching application');
   application = spawn(executable, [], {
     // This is the GUI under test; its first ShowWindow must remain visible.
     // Only the background PowerShell helper below is hidden.
@@ -113,7 +140,8 @@ async function finish() {
   const closed = exit;
   // Signal the pre-warmed helper immediately after input. It targets only the
   // spawned application PID and exercises Rust's actual WindowEvent hook.
-  closeHelper.stdin.end(String(application.pid) + '\n');
+  const sent = nativeMenu('close');
+  assert.equal(await sent, 'sent', 'WM_CLOSE helper must succeed');
   let timeout;
   try {
     const [code] = await Promise.race([
@@ -122,9 +150,6 @@ async function finish() {
     ]);
     assert.equal(code, 0, 'Native process must exit successfully after flush');
   } finally { clearTimeout(timeout); }
-  const [helperCode] = await closeHelperExit;
-  assert.equal(helperCode, 0, 'WM_CLOSE helper must succeed');
-  closeHelper = undefined;
   await browser.close().catch(() => undefined);
   browser = undefined;
   application = undefined;
@@ -237,7 +262,7 @@ try {
     await mkdir(notesPath);
     faultDirectory = true;
     await page.getByRole('textbox', { name: 'Текст заметки', exact: true }).fill('Черновик при ошибке диска');
-    closeHelper.stdin.write(String(application.pid) + '\n');
+    assert.equal(await nativeMenu('close'), 'sent');
     await expect(page.getByRole('alert').filter({ hasText: 'Окно осталось открытым' })).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Текст заметки', exact: true })).toBeEnabled();
     await expect(page.getByRole('textbox', { name: 'Текст заметки', exact: true })).toHaveValue('Черновик при ошибке диска');
@@ -264,7 +289,12 @@ try {
   if (page && !page.isClosed()) await page.screenshot({ path: 'artifacts/native/failure.png', fullPage: true }).catch(() => undefined);
   throw error;
 } finally {
-  if (closeHelper && closeHelper.exitCode === null) closeHelper.kill();
+  if (nativeHelper && nativeHelper.exitCode === null) {
+    nativeHelper.stdin.end();
+    const cleanup = setTimeout(() => nativeHelper.kill(), 2000);
+    cleanup.unref();
+    nativeHelperExit.finally(() => clearTimeout(cleanup)).catch(() => undefined);
+  }
   if (application && application.exitCode === null) application.kill();
   if (browser) await browser.close().catch(() => undefined);
 }
