@@ -2,6 +2,12 @@
 
 Десктопное приложение на Tauri 2, React, Jotai, Vite, TypeScript и Babylon.js. Заметки с автосохранением и интерактивная 3D-сфера.
 
+[![Download for Windows x64](https://img.shields.io/badge/Windows_x64-Download-3565F4?style=for-the-badge&logo=windows)](https://github.com/fsaidad/orbit-notes-tauri/releases/download/v1.0.0-preview.1/Orbit-Notes-Windows-x64.zip)
+
+[Скачать для Windows x64](https://github.com/fsaidad/orbit-notes-tauri/releases/download/v1.0.0-preview.1/Orbit-Notes-Windows-x64.zip) · [Описание сборки](https://github.com/fsaidad/orbit-notes-tauri/releases/tag/v1.0.0-preview.1)
+
+Распакуйте ZIP и запустите `OrbitNotes.exe`. Нужны Windows 10/11 x64 и WebView2 Runtime. Это предварительная переносимая сборка в debug-профиле с production-интерфейсом; Node.js и Rust для запуска не нужны.
+
 ![Заметки](docs/screenshots/notes.png)
 
 ![Настройки сферы](docs/screenshots/sphere.png)
