@@ -1,6 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { useAtom, useAtomValue } from 'jotai';
-import { notesAtom, sphereAutoRotateAtom, sphereColorAtom, sphereErrorAtom, sphereSizeAtom } from '../state/store.ts';
+import { sphereAutoRotateAtom, sphereColorAtom, sphereErrorAtom, sphereSizeAtom } from '../state/store.ts';
+import { closingAtom } from '../state/notes.ts';
 import { Icon } from './Icon.tsx';
 
 const SphereCanvas = lazy(() => import('./SphereCanvas.tsx'));
@@ -15,7 +16,7 @@ export default function SpherePage() {
   const [size, setSize] = useAtom(sphereSizeAtom);
   const [rotate, setRotate] = useAtom(sphereAutoRotateAtom);
   const error = useAtomValue(sphereErrorAtom);
-  const { closing } = useAtomValue(notesAtom);
+  const closing = useAtomValue(closingAtom);
   return <div className="sphere-layout">
     <section className="sphere-viewport" aria-label="3D-сцена">
       <div className="viewport-label"><span className="live-dot" />ВАША НЕБОЛЬШАЯ ОРБИТА</div>

@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useStore } from 'jotai';
 import { Engine } from '@babylonjs/core/Engines/engine';
 import { Scene } from '@babylonjs/core/scene';
 import { ArcRotateCamera } from '@babylonjs/core/Cameras/arcRotateCamera';
@@ -9,11 +10,12 @@ import { DirectionalLight } from '@babylonjs/core/Lights/directionalLight';
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { StandardMaterial } from '@babylonjs/core/Materials/standardMaterial';
 import { DynamicTexture } from '@babylonjs/core/Materials/Textures/dynamicTexture';
-import { appStore, sphereAutoRotateAtom, sphereColorAtom, sphereErrorAtom, sphereSizeAtom } from '../state/store.ts';
+import { sphereAutoRotateAtom, sphereColorAtom, sphereErrorAtom, sphereSizeAtom } from '../state/store.ts';
 import { errorMessage } from '../core/types.ts';
 
 export default function SphereCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const store = useStore();
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -23,9 +25,9 @@ export default function SphereCanvas() {
     const unsubscribe: (() => void)[] = [];
     const lostContext = (event: Event) => {
       event.preventDefault();
-      appStore.set(sphereErrorAtom, 'Графический контекст потерян. Откройте страницу сферы ещё раз.');
+      store.set(sphereErrorAtom, 'Не удалось отобразить сферу. Откройте эту страницу ещё раз.');
     };
-    appStore.set(sphereErrorAtom, null);
+    store.set(sphereErrorAtom, null);
     try {
       engine = new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true });
       scene = new Scene(engine);
@@ -64,14 +66,14 @@ export default function SphereCanvas() {
       grid.update();
       material.diffuseTexture = grid;
       sphere.material = material;
-      const applyColor = () => { material.diffuseColor = Color3.FromHexString(appStore.get(sphereColorAtom)); };
-      const applySize = () => { sphere.scaling.setAll(appStore.get(sphereSizeAtom)); };
+      const applyColor = () => { material.diffuseColor = Color3.FromHexString(store.get(sphereColorAtom)); };
+      const applySize = () => { sphere.scaling.setAll(store.get(sphereSizeAtom)); };
       applyColor(); applySize();
-      unsubscribe.push(appStore.sub(sphereColorAtom, applyColor), appStore.sub(sphereSizeAtom, applySize));
+      unsubscribe.push(store.sub(sphereColorAtom, applyColor), store.sub(sphereSizeAtom, applySize));
       const activeEngine = engine;
       const activeScene = scene;
       activeEngine.runRenderLoop(() => {
-        if (appStore.get(sphereAutoRotateAtom)) sphere.rotation.y += Math.min(activeEngine.getDeltaTime(), 100) * 0.00022;
+        if (store.get(sphereAutoRotateAtom)) sphere.rotation.y += Math.min(activeEngine.getDeltaTime(), 100) * 0.00022;
         activeScene.render();
       });
       resize = new ResizeObserver(() => activeEngine.resize());
@@ -79,7 +81,7 @@ export default function SphereCanvas() {
       activeEngine.resize();
       canvas.addEventListener('webglcontextlost', lostContext);
     } catch (error) {
-      appStore.set(sphereErrorAtom, `Не удалось открыть 3D-сцену: ${errorMessage(error)}`);
+      store.set(sphereErrorAtom, `Не удалось показать сферу: ${errorMessage(error)}`);
     }
     return () => {
       unsubscribe.forEach((stop) => stop());
@@ -90,6 +92,6 @@ export default function SphereCanvas() {
       scene?.dispose();
       engine?.dispose();
     };
-  }, []);
+  }, [store]);
   return <canvas ref={canvasRef} className="sphere-canvas" aria-label="3D-сфера. Вращайте камеру мышью, меняйте масштаб колесом." />;
 }

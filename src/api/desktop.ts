@@ -16,8 +16,7 @@ const commands = {
 export const demoMode = import.meta.env.MODE === 'demo';
 export const desktopMode = isTauri();
 
-// Explicit browser-only demonstration. No localStorage, filesystem API, or fake
-// success fallback in the desktop app. All durable desktop I/O is owned by Rust.
+// Desktop calls use Rust; browser previews use an in-memory adapter.
 async function createApi(): Promise<NotesApi> {
   if (desktopMode) return commands;
   if (demoMode) {
@@ -25,7 +24,7 @@ async function createApi(): Promise<NotesApi> {
     return createDemoApi();
   }
   const unavailable = (): Promise<never> => Promise.reject(new Error(
-    'Откройте приложение командой npm run tauri dev. Для просмотра в браузере используйте npm run demo.',
+    'Не удалось подключиться к хранилищу. Откройте настольное приложение.',
   ));
   return { getNotes: unavailable, createNote: unavailable, updateNote: unavailable, deleteNote: unavailable };
 }
