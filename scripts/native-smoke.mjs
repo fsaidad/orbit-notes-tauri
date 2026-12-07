@@ -5,7 +5,11 @@ import { once } from 'node:events';
 import { mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
-import { chromium, expect } from '@playwright/test';
+import { chromium, expect as baseExpect } from '@playwright/test';
+
+// WebView2 startup includes CDP/IPC initialization on software-rendered CI.
+// Playwright matcher timeouts are independent from page.setDefaultTimeout.
+const expect = baseExpect.configure({ timeout: 15000 });
 
 if (process.platform !== 'win32') throw new Error('This smoke test targets the Windows WebView2 build.');
 const executable = resolve('src-tauri/target/debug/orbit-notes.exe');
@@ -30,6 +34,7 @@ async function nativeMenu(action) {
 }
 
 async function launch() {
+  const started = Date.now();
   // Warm PowerShell before starting WebView2, outside the close timing window.
   // Read only the test's own decimal PID from stdin when finish() sends it.
   closeHelper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
@@ -88,9 +93,11 @@ async function launch() {
   const context = browser.contexts()[0];
   assert.ok(context, 'WebView2 context must exist');
   page = context.pages()[0] ?? await context.waitForEvent('page');
+  page.on('pageerror', (error) => console.error('Native page error:', error.message));
   page.setDefaultTimeout(15000);
   await expect(page.getByRole('button', { name: 'Новая заметка', exact: true })).toBeEnabled();
   await expect(page.getByText('Загружаем заметки…', { exact: true })).toHaveCount(0);
+  console.log('Native frontend initialized in', Date.now() - started, 'ms');
 }
 
 async function invoke(command, args = {}) {
