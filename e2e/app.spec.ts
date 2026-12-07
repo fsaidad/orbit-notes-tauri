@@ -1,6 +1,30 @@
 import { expect, test } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
 
+test('sphere preferences survive a fresh page and reject invalid stored values', async ({ page, context }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: '3D-сфера', exact: true }).click();
+  await page.locator('#custom-color').fill('#9467df');
+  await page.locator('#sphere-size').press('End');
+  await page.locator('#auto-rotate').uncheck();
+  const fresh = await context.newPage();
+  await fresh.goto('/');
+  await fresh.getByRole('button', { name: '3D-сфера', exact: true }).click();
+  await expect(fresh.locator('#custom-color')).toHaveValue('#9467df');
+  await expect(fresh.locator('#sphere-size')).toHaveValue('1.5');
+  await expect(fresh.locator('#auto-rotate')).not.toBeChecked();
+  await fresh.evaluate(() => {
+    localStorage.setItem('orbit.sphere.color.v1', JSON.stringify('invalid'));
+    localStorage.setItem('orbit.sphere.size.v1', '999');
+    localStorage.setItem('orbit.sphere.rotate.v1', '{broken');
+  });
+  await fresh.reload();
+  await fresh.getByRole('button', { name: '3D-сфера', exact: true }).click();
+  await expect(fresh.locator('#custom-color')).toHaveValue('#3565f4');
+  await expect(fresh.locator('#sphere-size')).toHaveValue('1');
+  await expect(fresh.locator('#auto-rotate')).toBeChecked();
+});
+
 test('editor retains text, selection and selected note across saves and page changes', async ({ page }) => {
   await page.goto('/');
   const body = page.getByRole('textbox', { name: 'Текст заметки', exact: true });

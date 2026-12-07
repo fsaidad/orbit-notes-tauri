@@ -2,9 +2,9 @@
 
 Десктопное приложение на Tauri 2, React, Jotai, Vite, TypeScript и Babylon.js. Заметки с автосохранением и интерактивная 3D-сфера.
 
-[![Download for Windows x64](https://img.shields.io/badge/Windows_x64-Download-3565F4?style=for-the-badge&logo=windows)](https://github.com/fsaidad/orbit-notes-tauri/releases/download/v1.0.0-preview.1/Orbit-Notes-Windows-x64.zip)
+[![Download for Windows x64](https://img.shields.io/badge/Windows_x64-Download-3565F4?style=for-the-badge&logo=windows)](https://github.com/fsaidad/orbit-notes-tauri/releases/download/v1.0.0-preview.2/Orbit-Notes-Windows-x64.zip)
 
-[Скачать для Windows x64](https://github.com/fsaidad/orbit-notes-tauri/releases/download/v1.0.0-preview.1/Orbit-Notes-Windows-x64.zip) · [Описание сборки](https://github.com/fsaidad/orbit-notes-tauri/releases/tag/v1.0.0-preview.1)
+[Скачать для Windows x64](https://github.com/fsaidad/orbit-notes-tauri/releases/download/v1.0.0-preview.2/Orbit-Notes-Windows-x64.zip) · [Описание сборки](https://github.com/fsaidad/orbit-notes-tauri/releases/tag/v1.0.0-preview.2)
 
 Распакуйте ZIP и запустите `OrbitNotes.exe`. Нужны Windows 10/11 x64 и WebView2 Runtime. Это предварительная переносимая сборка в debug-профиле с production-интерфейсом; Node.js и Rust для запуска не нужны.
 
@@ -88,4 +88,4 @@ npm run build
 
 Браузерные, Rust- и нативные проверки, а также ручные сценарии описаны в [docs/TESTING.md](docs/TESTING.md). [GitHub Actions](https://github.com/fsaidad/orbit-notes-tauri/actions/workflows/verify.yml) публикует результаты, скриншоты и Windows-сборку.
 
-Приложение рассчитано на одно окно и один процесс. Выбранная заметка и настройки сферы сохраняются между страницами; после перезапуска сбрасываются. Сохранение при закрытии относится к штатному выходу; принудительное завершение процесса не сохраняет ещё не переданный Rust черновик.
+Приложение рассчитано на одно окно и один процесс. Выбранная заметка сохраняется между страницами и сбрасывается после перезапуска. Настройки сферы сохраняются между запусками в localStorage через atomWithStorage; повреждённые значения заменяются настройками по умолчанию. Сохранение при закрытии относится к штатному выходу; принудительное завершение процесса не сохраняет ещё не переданный Rust черновик.
