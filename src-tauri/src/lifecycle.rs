@@ -25,7 +25,10 @@ pub enum CloseAction {
 impl Lifecycle {
     fn lock(&self) -> Result<MutexGuard<'_, LifecycleState>, AppError> {
         self.state.lock().map_err(|error| {
-            AppError::new("lifecycle_lock", format!("Состояние приложения недоступно: {error}"))
+            AppError::new(
+                "lifecycle_lock",
+                format!("Состояние приложения недоступно: {error}"),
+            )
         })
     }
 
@@ -57,11 +60,17 @@ impl Lifecycle {
     pub fn accept_menu_create(self: &Arc<Self>) -> Result<MenuCreateGuard, AppError> {
         let mut state = self.lock()?;
         if !state.ready || state.closing || state.exit_allowed {
-            return Err(AppError::new("not_ready", "Создание заметки сейчас недоступно."));
+            return Err(AppError::new(
+                "not_ready",
+                "Создание заметки сейчас недоступно.",
+            ));
         }
         // Account for an accepted action before its async task is scheduled.
         state.menu_creates += 1;
-        Ok(MenuCreateGuard { lifecycle: Arc::clone(self), finished: false })
+        Ok(MenuCreateGuard {
+            lifecycle: Arc::clone(self),
+            finished: false,
+        })
     }
 
     pub fn begin_close(&self) -> Result<CloseAction, AppError> {
@@ -82,7 +91,10 @@ impl Lifecycle {
     pub fn cancel_close(&self) -> Result<(), AppError> {
         let mut state = self.lock()?;
         if state.exit_allowed {
-            return Err(AppError::new("closing", "Завершение приложения уже подтверждено."));
+            return Err(AppError::new(
+                "closing",
+                "Завершение приложения уже подтверждено.",
+            ));
         }
         state.closing = false;
         state.close_error = None;
@@ -97,15 +109,24 @@ impl Lifecycle {
     /// Runs on a blocking worker, never the native event-loop thread. The state
     /// lock makes repository shutdown atomic with respect to cancellation and
     /// new menu actions. No repository lock is held while accepted tasks drain.
-    pub fn finalize_exit(&self, prepare: impl FnOnce() -> Result<(), AppError>) -> Result<(), AppError> {
+    pub fn finalize_exit(
+        &self,
+        prepare: impl FnOnce() -> Result<(), AppError>,
+    ) -> Result<(), AppError> {
         let mut state = self.lock()?;
         while state.closing && state.menu_creates != 0 {
             state = self.drained.wait(state).map_err(|error| {
-                AppError::new("lifecycle_lock", format!("Не удалось дождаться создания заметок: {error}"))
+                AppError::new(
+                    "lifecycle_lock",
+                    format!("Не удалось дождаться создания заметок: {error}"),
+                )
             })?;
         }
         if !state.closing || state.exit_allowed {
-            return Err(AppError::new("close_cancelled", "Закрытие отменено или уже завершено."));
+            return Err(AppError::new(
+                "close_cancelled",
+                "Закрытие отменено или уже завершено.",
+            ));
         }
         if let Some(error) = &state.close_error {
             return Err(error.clone());
@@ -164,7 +185,10 @@ mod tests {
         assert!(lifecycle.accept_menu_create().is_err());
         lifecycle.mark_ready()?;
         assert!(lifecycle.can_create()?);
-        assert!(matches!(lifecycle.begin_close()?, CloseAction::FlushFrontend));
+        assert!(matches!(
+            lifecycle.begin_close()?,
+            CloseAction::FlushFrontend
+        ));
         assert!(lifecycle.ensure_can_create().is_err());
         assert!(lifecycle.accept_menu_create().is_err());
         lifecycle.cancel_close()?;
@@ -181,7 +205,8 @@ mod tests {
     }
 
     #[test]
-    fn exit_waits_for_an_accepted_but_not_yet_started_menu_task() -> Result<(), Box<dyn std::error::Error>> {
+    fn exit_waits_for_an_accepted_but_not_yet_started_menu_task(
+    ) -> Result<(), Box<dyn std::error::Error>> {
         let lifecycle = Arc::new(Lifecycle::default());
         lifecycle.mark_ready()?;
         let accepted = lifecycle.accept_menu_create()?;
@@ -196,11 +221,17 @@ mod tests {
             Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
         });
         entered_rx.recv()?;
-        assert!(matches!(finished_rx.recv_timeout(Duration::from_millis(50)), Err(mpsc::RecvTimeoutError::Timeout)));
+        assert!(matches!(
+            finished_rx.recv_timeout(Duration::from_millis(50)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
         assert!(!lifecycle.exit_allowed()?);
         accepted.finish(None);
         finished_rx.recv_timeout(Duration::from_secs(2))?;
-        worker.join().map_err(|_| "Exit worker panicked")?.map_err(|error| error.to_string())?;
+        worker
+            .join()
+            .map_err(|_| "Exit worker panicked")?
+            .map_err(|error| error.to_string())?;
         assert!(lifecycle.exit_allowed()?);
         Ok(())
     }
@@ -213,7 +244,10 @@ mod tests {
         lifecycle.begin_close()?;
         accepted.finish(Some(AppError::new("io", "Disk full")));
         let error = lifecycle.finalize_exit(|| Ok(())).err();
-        assert_eq!(error.map(|error| error.message), Some("Disk full".to_owned()));
+        assert_eq!(
+            error.map(|error| error.message),
+            Some("Disk full".to_owned())
+        );
         assert!(!lifecycle.exit_allowed()?);
         lifecycle.cancel_close()?;
         assert!(lifecycle.can_create()?);

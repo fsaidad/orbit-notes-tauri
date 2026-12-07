@@ -162,6 +162,17 @@ try {
     selected = saved;
   }
   assert.ok(selected);
+  const ghostCreated = await invoke('create_note');
+  const ghost = await invoke('update_note', { noteId: ghostCreated.id, title: 'Проверка позднего события', body: 'Удалить эту заметку' });
+  await emit('notes:created', ghost);
+  await page.getByRole('button', { name: /Проверка позднего события/ }).click();
+  await page.getByRole('button', { name: 'Удалить заметку', exact: true }).click();
+  await expect(page.getByRole('button', { name: /Проверка позднего события/ })).toHaveCount(0);
+  await emit('notes:created', ghost);
+  const afterLateEvent = await invoke('get_notes');
+  assert.equal(afterLateEvent.some((note) => note.id === ghost.id), false);
+  await expect(page.getByRole('button', { name: /Проверка позднего события/ })).toHaveCount(0);
+  results.push('A delayed native created event cannot resurrect a successfully deleted note');
   await page.getByRole('button', { name: /Идеи для проекта/ }).click();
   await expect(page.getByRole('textbox', { name: 'Заголовок', exact: true })).toHaveValue('Идеи для проекта');
   await page.screenshot({ path: 'artifacts/native/notes.png', fullPage: true });
@@ -203,7 +214,7 @@ try {
   await page.screenshot({ path: 'artifacts/native/sphere.png', fullPage: true });
   results.push('2-second native get_notes with a live rotating Babylon scene passed');
 
-  assert.equal(await nativeMenu('status'), 'enabled');
+  await expect.poll(() => nativeMenu('status'), { timeout: 45000 }).toBe('enabled');
   assert.equal(await nativeMenu('create'), 'created');
   await page.getByRole('button', { name: 'Заметки', exact: true }).click();
   await expect(page.locator('.sidebar-label span').last()).toHaveText('05');
@@ -224,7 +235,8 @@ try {
     await expect(page.getByRole('textbox', { name: 'Текст заметки', exact: true })).toBeEnabled();
     await expect(page.getByRole('textbox', { name: 'Текст заметки', exact: true })).toHaveValue('Черновик при ошибке диска');
     assert.equal(application.exitCode, null, 'Failed flush must not close the process');
-    assert.equal(await nativeMenu('status'), 'enabled', 'Cancel close must restore the native menu');
+    await expect.poll(() => nativeMenu('status'), { timeout: 45000,
+      message: 'Cancel close must restore the native menu' }).toBe('enabled');
     results.push('Real disk failure keeps the draft/window and restores the native menu after failed close');
   } finally {
     try { if (faultDirectory) await rmdir(notesPath); }

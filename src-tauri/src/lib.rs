@@ -106,30 +106,32 @@ fn refresh_native_menu(app: &tauri::AppHandle) {
     if let Err(error) = app.run_on_main_thread(move || {
         let result = (|| {
             let enabled = handle.state::<Arc<Lifecycle>>().can_create()?;
-            let menu = handle.menu().ok_or_else(|| {
-                AppError::new("menu", "Меню приложения недоступно.")
-            })?;
-            let file = menu.get("file").ok_or_else(|| {
-                AppError::new("menu", "Меню «Файл» недоступно.")
-            })?;
-            let submenu = file.as_submenu().ok_or_else(|| {
-                AppError::new("menu", "Некорректное меню «Файл».")
-            })?;
-            let new_note = submenu.get("new-note").ok_or_else(|| {
-                AppError::new("menu", "Пункт создания заметки недоступен.")
-            })?;
-            let item = new_note.as_menuitem().ok_or_else(|| {
-                AppError::new("menu", "Некорректный пункт создания заметки.")
-            })?;
-            item.set_enabled(enabled).map_err(|error| {
-                AppError::io("Не удалось обновить меню", error)
-            })
+            let menu = handle
+                .menu()
+                .ok_or_else(|| AppError::new("menu", "Меню приложения недоступно."))?;
+            let file = menu
+                .get("file")
+                .ok_or_else(|| AppError::new("menu", "Меню «Файл» недоступно."))?;
+            let submenu = file
+                .as_submenu()
+                .ok_or_else(|| AppError::new("menu", "Некорректное меню «Файл»."))?;
+            let new_note = submenu
+                .get("new-note")
+                .ok_or_else(|| AppError::new("menu", "Пункт создания заметки недоступен."))?;
+            let item = new_note
+                .as_menuitem()
+                .ok_or_else(|| AppError::new("menu", "Некорректный пункт создания заметки."))?;
+            item.set_enabled(enabled)
+                .map_err(|error| AppError::io("Не удалось обновить меню", error))
         })();
         if let Err(error) = result {
             report_error(&handle, error);
         }
     }) {
-        report_error(app, AppError::io("Не удалось обновить нативное меню", error));
+        report_error(
+            app,
+            AppError::io("Не удалось обновить нативное меню", error),
+        );
     }
 }
 
@@ -146,9 +148,10 @@ fn request_close(app: &tauri::AppHandle) {
                     report_error(app, cancel_error);
                 }
                 refresh_native_menu(app);
-                report_error(app, AppError::io(
-                    "Не удалось запросить сохранение перед закрытием", error,
-                ));
+                report_error(
+                    app,
+                    AppError::io("Не удалось запросить сохранение перед закрытием", error),
+                );
             }
         }
         Err(error) => report_error(app, error),
@@ -180,7 +183,8 @@ fn create_from_native_menu(app: &tauri::AppHandle) {
         let result = match blocking(move || repository.create()).await {
             Ok(note) => handle.emit("notes:created", note).map_err(|error| {
                 AppError::io(
-                    "Заметка создана, но список не обновился. Перезапустите приложение", error,
+                    "Заметка создана, но список не обновился. Перезапустите приложение",
+                    error,
                 )
             }),
             Err(error) => Err(error),
